@@ -419,11 +419,27 @@ public final class PlaybackController {
 			SystemSession session = TuneSwapClient.SYSTEM.session();
 			if (session != null) {
 				String text = session.displayLine();
-				return text == null ? original : text.replace("%", "\uFF05");
+				return text == null ? original : escape(text);
 			}
 			return original;
 		}
+		// Queued and local tracks play through a synthetic music event whose id is
+		// "tuneswap.custom.<hash>"; without this the vanilla toast printed exactly that id.
+		if (current != null) {
+			NowPlaying info = snapshot();
+			if (info.hasTrack() && !info.title().isBlank()) {
+				return escape(info.artist().isBlank() ? info.title() : info.title() + " - " + info.artist());
+			}
+		}
 		return original;
+	}
+
+	/**
+	 * The toast renders this string with {@code Component.translatable(...)}, so it is a translation
+	 * key in practice: a literal '%' would be read as a format specifier.
+	 */
+	private static String escape(String text) {
+		return text.replace("%", "\uFF05");
 	}
 
 	// ------------------------------------------------------------------ view

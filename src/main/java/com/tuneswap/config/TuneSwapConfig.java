@@ -127,6 +127,12 @@ public final class TuneSwapConfig {
 	// ------------------------------------------------------------------
 
 	public static Path configDir() {
+		// Escape hatch so the folder index / metadata code can be exercised outside a Fabric launch
+		// (the probe tools set this); normal runs never define it.
+		String override = java.lang.System.getProperty("tuneswap.configDir");
+		if (override != null && !override.isBlank()) {
+			return Path.of(override).resolve(TuneSwap.MOD_ID);
+		}
 		return FabricLoader.getInstance().getConfigDir().resolve(TuneSwap.MOD_ID);
 	}
 

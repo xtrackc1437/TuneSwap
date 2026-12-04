@@ -43,6 +43,7 @@ public final class TuneSwapClient implements ClientModInitializer {
 	private static KeyMapping hudKey;
 	private static Object lastLevel;
 	private static boolean priorityInstalled;
+	private static boolean localRestored;
 
 	@Override
 	public void onInitializeClient() {
@@ -97,6 +98,16 @@ public final class TuneSwapClient implements ClientModInitializer {
 		if (!priorityInstalled) {
 			PRIORITY.install();
 			priorityInstalled = PRIORITY.isInstalled();
+		}
+
+		if (!localRestored) {
+			// Index the folder from the last session once, without starting playback: otherwise the
+			// local category is empty until the player re-picks the same folder every launch.
+			localRestored = true;
+			String lastFolder = CONFIG.local.last_folder;
+			if (lastFolder != null && !lastFolder.isBlank() && LOCAL.tracks().isEmpty()) {
+				LOCAL.loadFolder(java.nio.file.Path.of(lastFolder), false);
+			}
 		}
 
 		while (openKey != null && openKey.consumeClick()) {

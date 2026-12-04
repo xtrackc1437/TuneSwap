@@ -14,6 +14,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -31,27 +32,22 @@ public final class NowPlayingHud implements HudElement {
 	private final CoverArtProvider covers = new CoverArtProvider();
 
 	/**
-	 * Vanilla tracks get the jukebox block icon. The stack is built lazily: constructing an
-	 * {@link ItemStack} requires the item's data components to be bound, and they are not yet
-	 * bound when the client entrypoint runs (that is a hard crash at startup:
-	 * {@code NullPointerException: Components not bound yet} from {@code Holder.Reference}). By
-	 * the time a HUD element is drawn the registries are up, so first use is safe.
+	 * Vanilla tracks show the jukebox block, local files a disc. The item list is a plain array of
+	 * {@link Item}s - that is safe at class load, unlike {@link ItemStack}, whose data components are
+	 * only bound after the client entrypoint (see {@link #iconFor}).
 	 */
-	private ItemStack jukeboxStack;
-	private boolean jukeboxBroken;
+	private static final Item[] DISCS = {
+			Items.MUSIC_DISC_13, Items.MUSIC_DISC_CAT, Items.MUSIC_DISC_BLOCKS, Items.MUSIC_DISC_CHIRP,
+			Items.MUSIC_DISC_FAR, Items.MUSIC_DISC_MALL, Items.MUSIC_DISC_MELLOHI, Items.MUSIC_DISC_STAL,
+			Items.MUSIC_DISC_STRAD, Items.MUSIC_DISC_WARD, Items.MUSIC_DISC_11, Items.MUSIC_DISC_WAIT,
+			Items.MUSIC_DISC_OTHERSIDE, Items.MUSIC_DISC_PIGSTEP, Items.MUSIC_DISC_5, Items.MUSIC_DISC_RELIC,
+			Items.MUSIC_DISC_CREATOR, Items.MUSIC_DISC_CREATOR_MUSIC_BOX, Items.MUSIC_DISC_PRECIPICE,
+			Items.MUSIC_DISC_BOUNCE, Items.MUSIC_DISC_LAVA_CHICKEN, Items.MUSIC_DISC_TEARS,
+	};
 
-	private ItemStack jukebox() {
-		if (jukeboxStack == null && !jukeboxBroken) {
-			try {
-				jukeboxStack = new ItemStack(Items.JUKEBOX);
-			} catch (Exception e) {
-				jukeboxBroken = true;
-				TuneSwap.LOG.warn("Cannot create the jukebox icon stack", e);
-			}
-		}
-		return jukeboxStack;
-	}
-
+	private ItemStack cachedIcon;
+	private String cachedIconKey = "";
+	private boolean iconBroken;
 	private String lastKey = "";
 	private String lastConfigSignature = "";
 	private long changedAt;
@@ -265,14 +261,11 @@ public final class NowPlayingHud implements HudElement {
 
 	private void drawCover(GuiGraphicsExtractor graphics, Minecraft minecraft, NowPlaying info,
 			int x, int y, int size, float alpha) {
-		// Vanilla tracks: show the jukebox block in the artwork slot. It reads as "a record player
-		// is the source" far better than the abstract equaliser glyph it used to fall back to.
-		if (info.key() != null && info.key().isVanilla()) {
-			covers.release();
-			if (drawJukebox(graphics, x, y, size)) {
-				return;
-			}
-			// fall through to the placeholder when the icon cannot be built
+		// Vanilla tracks show the jukebox block, local files a disc - both say more about the source
+		// than the abstract equaliser glyph this slot used to fall back to.
+		ItemStack icon = iconFor(info);
+		if (icon != null && drawIcon(graphics, icon, x, y, size)) {
+			return;
 		}
 
 		Identifier texture = covers.textureFor(info);
@@ -297,12 +290,46 @@ public final class NowPlayingHud implements HudElement {
 		graphics.fill(startX + (barWidth + gap) * 2, baseY - 6, startX + (barWidth + gap) * 2 + barWidth, baseY, barColor);
 	}
 
-	/** Draws a 16x16 item icon scaled into a {@code size} square. Returns false if it cannot. */
-	private boolean drawJukebox(GuiGraphicsExtractor graphics, int x, int y, int size) {
-		ItemStack stack = jukebox();
-		if (stack == null) {
-			return false;
+	/**
+	 * Item shown in the artwork slot, or null for sources that have real artwork (SYSTEM).
+	 * <p>
+	 * The {@link ItemStack} is built lazily and cached per track: constructing one needs the item's
+	 * data components, which are not bound yet when the client entrypoint runs (building one in a
+	 * static initializer crashed the game with "Components not bound yet"). By the time a HUD element
+	 * is drawn the registries are up. A local file picks a disc from a hash of its path, so the icon
+	 * is stable per file rather than flickering every frame.
+	 */
+	private ItemStack iconFor(NowPlaying info) {
+		if (iconBroken || info.key() == null) {
+			return null;
 		}
+		String key = info.key().asString();
+		if (cachedIcon != null && key.equals(cachedIconKey)) {
+			return cachedIcon;
+		}
+		Item item = null;
+		if (info.key().isVanilla()) {
+			item = Items.JUKEBOX;
+		} else if (info.key().isFile()) {
+			item = DISCS[Math.floorMod(key.hashCode(), DISCS.length)];
+		}
+		cachedIcon = null;
+		cachedIconKey = key;
+		if (item == null) {
+			return null;
+		}
+		try {
+			cachedIcon = new ItemStack(item);
+			return cachedIcon;
+		} catch (Exception e) {
+			iconBroken = true;
+			TuneSwap.LOG.warn("Cannot create a track icon stack", e);
+			return null;
+		}
+	}
+
+	/** Draws a 16x16 item icon scaled into a {@code size} square. Returns false if it cannot. */
+	private boolean drawIcon(GuiGraphicsExtractor graphics, ItemStack stack, int x, int y, int size) {
 		try {
 			graphics.pose().pushMatrix();
 			graphics.pose().translate(x, y);
@@ -311,8 +338,7 @@ public final class NowPlayingHud implements HudElement {
 			graphics.pose().popMatrix();
 			return true;
 		} catch (Exception e) {
-			jukeboxBroken = true;
-			TuneSwap.LOG.warn("Cannot render the jukebox icon", e);
+			TuneSwap.LOG.warn("Cannot render a track icon", e);
 			return false;
 		}
 	}

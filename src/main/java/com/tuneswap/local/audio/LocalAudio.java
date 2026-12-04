@@ -184,65 +184,183 @@ public final class LocalAudio {
 
 	// ------------------------------------------------------------------ mp3
 
+	/**
+	 * Duration of an MP3.
+	 * <p>
+	 * The old version searched the first 8 KB for a frame sync, which fails for every file with a
+	 * cover picture in its ID3v2 tag - on the test library that was <b>all</b> of them (8/8 MP3s
+	 * returned null, so the HUD had no total time and never drew a progress bar). The tag is now
+	 * skipped properly, the frame header is validated, and a Xing frame count is preferred before
+	 * falling back to an exact frame walk and finally a bitrate estimate.
+	 */
 	private static Integer mp3Duration(Path path) throws IOException {
-		byte[] head = new byte[8192];
-		int read;
-		try (InputStream in = Files.newInputStream(path)) {
-			read = in.readNBytes(head, 0, head.length);
-		}
-		if (read < 4) {
-			return null;
-		}
-
-		int frameStart = findMp3Sync(head, read, 0);
-		if (frameStart < 0 || frameStart + 4 > read) {
-			return null;
-		}
-
-		int header = readIntBE(head, frameStart);
-		int versionBits = (header >> 19) & 0x3;   // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
-		int sampleRateIndex = (header >> 10) & 0x3;
-		boolean mpeg1 = versionBits == 3;
-		int sampleRate = (mpeg1 ? MP3_RATES_V1 : MP3_RATES_V2)[sampleRateIndex];
-		if (sampleRate <= 0) {
-			return null;
-		}
-
-		// Xing / Info header: "Xing" or "Info" within the frame, frames count follows a flags field.
-		int scanEnd = Math.min(read, frameStart + 4096);
-		for (int i = frameStart + 4; i < scanEnd - 12; i++) {
-			if ((head[i] == 'X' && head[i + 1] == 'i' && head[i + 2] == 'n' && head[i + 3] == 'g')
-					|| (head[i] == 'I' && head[i + 1] == 'n' && head[i + 2] == 'f' && head[i + 3] == 'o')) {
-				int flags = readIntBE(head, i + 4);
-				int offset = i + 8;
-				if ((flags & 0x1) != 0 && offset + 4 <= read) {
-					long frames = readIntBE(head, offset) & 0xFFFFFFFFL;
-					int samplesPerFrame = mpeg1 ? 1152 : 576;
-					long seconds = (frames * samplesPerFrame) / sampleRate;
-					return seconds > 0 ? (int) seconds : null;
-				}
+		long fileSize = Files.size(path);
+		try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
+			long audioStart = id3v2Size(file);
+			byte[] buf = new byte[16384];
+			file.seek(audioStart);
+			int read = file.read(buf);
+			if (read < 4) {
 				return null;
 			}
-		}
 
-		// Fall back to a bitrate estimate.
-		int bitrateIndex = (header >> 12) & 0xF;
-		int bitrateKbps = (mpeg1 ? MP3_BITRATES_V1_L3 : MP3_BITRATES_V2_L3)[bitrateIndex];
-		if (bitrateKbps <= 0) {
-			return null;
+			int sync = findValidFrame(buf, read);
+			if (sync < 0) {
+				// Some writers put junk between the tag and the first frame; retry on a wider window.
+				int wider = (int) Math.min(fileSize, 256 * 1024);
+				buf = new byte[wider];
+				file.seek(0);
+				read = file.read(buf);
+				sync = findValidFrame(buf, read);
+				if (sync < 0) {
+					return null;
+				}
+				audioStart = sync;
+			}
+
+			int header = readIntBE(buf, sync);
+			boolean mpeg1 = ((header >> 19) & 0x3) == 3;
+			int sampleRateIndex = (header >> 10) & 0x3;
+			int sampleRate = (mpeg1 ? MP3_RATES_V1 : MP3_RATES_V2)[sampleRateIndex];
+			if (sampleRate <= 0) {
+				return null;
+			}
+			int bitrateIndex = (header >> 12) & 0xF;
+			int bitrateKbps = (mpeg1 ? MP3_BITRATES_V1_L3 : MP3_BITRATES_V2_L3)[bitrateIndex];
+			int samplesPerFrame = mpeg1 ? 1152 : 576;
+
+			// Xing / Info header (VBR): a frame count is the cheapest exact answer.
+			int scanEnd = Math.min(read, sync + 2048);
+			for (int i = sync + 4; i < scanEnd - 8; i++) {
+				if (!isTagAt(buf, i, "Xing") && !isTagAt(buf, i, "Info")) {
+					continue;
+				}
+				int flags = readIntBE(buf, i + 4);
+				int offset = i + 8;
+				if ((flags & 0x1) != 0 && offset + 4 <= read) {
+					long frames = readIntBE(buf, offset) & 0xFFFFFFFFL;
+					long seconds = Math.round(frames * (double) samplesPerFrame / sampleRate);
+					if (seconds > 0) {
+						return (int) seconds;
+					}
+				}
+				break;
+			}
+
+			Integer scanned = mp3DurationByFrames(path, audioStart, sampleRate);
+			if (scanned != null) {
+				return scanned;
+			}
+
+			if (bitrateKbps <= 0) {
+				return null;
+			}
+			long seconds = (fileSize - audioStart) * 8 / (bitrateKbps * 1000L);
+			return seconds > 0 ? (int) seconds : null;
 		}
-		long fileSize = Files.size(path);
-		long seconds = (fileSize * 8) / (bitrateKbps * 1000L);
-		return seconds > 0 ? (int) seconds : null;
 	}
 
-	private static int findMp3Sync(byte[] data, int length, int from) {
-		for (int i = from; i < length - 1; i++) {
-			if ((data[i] & 0xFF) == 0xFF && (data[i + 1] & 0xE0) == 0xE0) {
+	/** Size of the ID3v2 tag at the start of the file (0 when there is none). */
+	private static long id3v2Size(RandomAccessFile file) throws IOException {
+		file.seek(0);
+		byte[] header = new byte[10];
+		if (file.read(header) < 10 || header[0] != 'I' || header[1] != 'D' || header[2] != '3') {
+			return 0L;
+		}
+		int size = ((header[6] & 0x7F) << 21) | ((header[7] & 0x7F) << 14)
+				| ((header[8] & 0x7F) << 7) | (header[9] & 0x7F);
+		boolean footer = (header[5] & 0x10) != 0;
+		return 10L + size + (footer ? 10 : 0);
+	}
+
+	private static boolean isTagAt(byte[] data, int offset, String tag) {
+		return offset + 4 <= data.length
+				&& data[offset] == tag.charAt(0)
+				&& data[offset + 1] == tag.charAt(1)
+				&& data[offset + 2] == tag.charAt(2)
+				&& data[offset + 3] == tag.charAt(3);
+	}
+
+	/** First offset in {@code data} that holds a plausible MPEG-1/2 Layer III frame header. */
+	private static int findValidFrame(byte[] data, int length) {
+		for (int i = 0; i + 4 <= length; i++) {
+			if ((data[i] & 0xFF) != 0xFF || (data[i + 1] & 0xE0) != 0xE0) {
+				continue;
+			}
+			int header = readIntBE(data, i);
+			int version = (header >> 19) & 0x3;
+			int layer = (header >> 17) & 0x3;
+			int bitrate = (header >> 12) & 0xF;
+			int rate = (header >> 10) & 0x3;
+			if (version != 1 && layer == 1 && bitrate != 0 && bitrate != 15 && rate != 3) {
 				return i;
 			}
 		}
 		return -1;
+	}
+
+	/** Walks every frame header - no decoding - and sums the sample counts. */
+	private static Integer mp3DurationByFrames(Path path, long audioStart, int fallbackSampleRate) {
+		try (InputStream raw = Files.newInputStream(path);
+				BufferedInputStream in = new BufferedInputStream(raw, 64 * 1024)) {
+			long skipped = 0L;
+			while (skipped < audioStart) {
+				long step = in.skip(audioStart - skipped);
+				if (step <= 0) {
+					return null;
+				}
+				skipped += step;
+			}
+
+			byte[] header = new byte[4];
+			long samples = 0L;
+			int frames = 0;
+			while (true) {
+				if (in.readNBytes(header, 0, 4) < 4) {
+					break;
+				}
+				int h = readIntBE(header, 0);
+				if ((h & 0xFFE00000) != 0xFFE00000) {
+					// ID3v1 tag or garbage at the end; keep whatever we counted.
+					break;
+				}
+				boolean mpeg1 = ((h >> 19) & 0x3) == 3;
+				int rateIndex = (h >> 10) & 0x3;
+				int bitrateIndex = (h >> 12) & 0xF;
+				int sampleRate = (mpeg1 ? MP3_RATES_V1 : MP3_RATES_V2)[rateIndex];
+				int bitrate = (mpeg1 ? MP3_BITRATES_V1_L3 : MP3_BITRATES_V2_L3)[bitrateIndex];
+				if (sampleRate <= 0 || bitrate <= 0) {
+					break;
+				}
+				int padding = (h >> 9) & 0x1;
+				long frameLength = (mpeg1 ? 144L : 72L) * bitrate * 1000L / sampleRate + padding;
+				if (frameLength <= 4L) {
+					break;
+				}
+				samples += mpeg1 ? 1152 : 576;
+				frames++;
+
+				long remaining = frameLength - 4L;
+				while (remaining > 0) {
+					long step = in.skip(remaining);
+					if (step <= 0) {
+						remaining = 0;
+					} else {
+						remaining -= step;
+					}
+				}
+			}
+
+			if (frames < 8) {
+				return null;
+			}
+			int rate = fallbackSampleRate > 0 ? fallbackSampleRate : 44100;
+			// round, not floor: a 1 s short duration makes the HUD bar finish early
+			long seconds = Math.round(samples / (double) rate);
+			return seconds > 0 ? (int) seconds : null;
+		} catch (IOException e) {
+			return null;
+		}
 	}
 
 	// ------------------------------------------------------------------ helpers

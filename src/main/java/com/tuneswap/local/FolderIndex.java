@@ -33,6 +33,12 @@ import java.util.stream.Stream;
  * {@code (path, size, mtime)} cache and per entry error isolation (PLAN §5.15.2).
  */
 public final class FolderIndex {
+	/**
+	 * Bumped whenever the probe changes in a way that invalidates cached values. 2 = the MP3
+	 * duration fix; without it every file cached by 1 would keep its null duration forever.
+	 */
+	private static final int CACHE_SCHEMA = 2;
+
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
 	public record Result(List<LocalTrack> tracks, int denied, int skipped, boolean capped, boolean cancelled) {
@@ -103,9 +109,13 @@ public final class FolderIndex {
 
 		CachedEntry cached = cache.get(absolute);
 		if (cached != null && cached.size == size && cached.modified == modified) {
-			AudioFormatKind kind = AudioFormatKind.valueOf(cached.kind);
-			return new LocalTrack(TrackKey.file(absolute), absolute, kind,
-					cached.title, cached.artist, cached.album, cached.trackNo, cached.durationSec, kind.playable());
+			AudioFormatKind cachedKind = AudioFormatKind.valueOf(cached.kind);
+			// A playable file without a duration is a probe failure, not a property of the file:
+			// re-read it so a parser fix takes effect without touching the folder.
+			if (cached.durationSec != null || !cachedKind.playable()) {
+				return new LocalTrack(TrackKey.file(absolute), absolute, cachedKind,
+						cached.title, cached.artist, cached.album, cached.trackNo, cached.durationSec, cachedKind.playable());
+			}
 		}
 
 		if (size == 0) {
@@ -167,6 +177,11 @@ public final class FolderIndex {
 		}
 		try {
 			JsonObject rootObject = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+			int schema = rootObject.has("schema") ? rootObject.get("schema").getAsInt() : 0;
+			if (schema < CACHE_SCHEMA) {
+				TuneSwap.LOG.info("Folder index schema {} < {}, re-probing {}", schema, CACHE_SCHEMA, root);
+				return result;
+			}
 			JsonArray entries = rootObject.getAsJsonArray("entries");
 			if (entries == null) {
 				return result;
@@ -194,7 +209,7 @@ public final class FolderIndex {
 	private static void saveCache(Path root, List<LocalTrack> tracks) {
 		JsonObject rootObject = new JsonObject();
 		rootObject.addProperty("root", root.toAbsolutePath().toString());
-		rootObject.addProperty("schema", 1);
+		rootObject.addProperty("schema", CACHE_SCHEMA);
 		JsonArray entries = new JsonArray();
 		for (LocalTrack track : tracks) {
 			JsonObject entry = new JsonObject();

@@ -55,6 +55,11 @@ Consequence: returning the **same** `Music` every tick does *not* stop our own i
 instance identifier equals the event id of that `Music`. `tick()` also null-checks the situational
 music (`ifnonnull` right after `getSituationalMusic()`), so returning `null` is a legal way to mute.
 
+`getCurrentMusicTranslationKey()` is fed to `NowPlayingToast` as
+`Component.translatable(key)` — so an override can return **plain text**, but a literal `%` in it is
+parsed as a format specifier and must be replaced (TuneSwap uses the full-width `％`). This is how the
+toast is made to show real metadata instead of `tuneswap.custom.<hash>`.
+
 | Class | Members used |
 |---|---|
 | `SoundManager` | `getSoundEvent(Identifier)`, `getAvailableSounds()`, `play`, `stop(SoundInstance)`, `stop(Identifier, SoundSource)`, `isActive`, `addListener`, `updateCategoryVolume` |

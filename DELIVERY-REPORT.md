@@ -844,4 +844,95 @@ java -cp "<loom 导出类路径>" StreamProbe
 
 ---
 
+## 17. 原版弹窗文案 / 唱片图标 / 本地文件进度条
+
+### 17.1 原版「正在播放」弹窗显示 `tuneswap.custom.61ff37bb2616a091`
+
+左上角那个是原版 `NowPlayingToast`，文案来自 `MusicManager#getCurrentMusicTranslationKey()` ——
+本地文件和队列曲目都走我们合成的虚拟 music event，所以它拿到的就是这个 event 的 id。
+
+`PlaybackController#currentMusicTranslationKey` 之前只处理 SYSTEM 态。现在补上 LOCKED 态：
+
+```java
+if (current != null) {
+    NowPlaying info = snapshot();
+    return escape(info.title() + " - " + info.artist());
+}
+```
+
+`escape` 把 `%` 换成全角 `％`，因为原版把返回值当 **translation key** 处理
+（`Component.translatable(text)`），`%` 会被当成格式符。
+
+### 17.2 本地文件的进度条为什么没有
+
+因为进度条需要"总时长"，而 `NowPlaying#hasProgress()` 要求
+`durationSec != null`，本地文件的时长来自容器探测 `LocalAudio#durationSeconds`。
+
+实测用户那个文件夹（`E://Downloads//CloudMusic`）后发现：**8 个 MP3 全部探测失败**，
+WAV 正常，FLAC/M4A 不可播放（因此不影响）。原因是 `mp3Duration` 只在文件前 8 KB 里找帧同步，
+而带封面的 ID3v2 标签本身就超过 8 KB —— 帧头还没出现就被判死刑。
+
+重写为：
+
+1. 先按 10 字节头正确跳过 ID3v2（syncsafe 长度 + 可选 footer）；
+2. 在音频区找**校验过的**帧头（版本 / 层 / 码率 / 采样率都不能是保留值）；
+3. 优先用 Xing/Info 的帧数；
+4. 否则**逐帧走一遍**（只读帧头、不解码）累加采样数；
+5. 最后才用码率估算。
+
+顺带把时长改成四舍五入（原来 floor 会提前 1 秒到 100%）。
+
+**交叉验证**（JLayer 逐帧累加，独立实现）：
+
+| 文件 | 帧数 | JLayer | 我们 |
+|---|---|---|---|
+| Outer Wilds.mp3 | 6116 | 146.8 s | 146 s |
+| It Go.mp3 | 8531 | 222.9 s | 222 s |
+| 何处山海万象生.mp3 | 7108 | 170.6 s | 170 s |
+| Phoenix On The Rise.mp3 | 6621 | 173.0 s | 173 s |
+
+端到端再跑一次真实目录（`FolderIndex.scan`）：
+
+```
+scan1: tracks=16 skipped=24 in 109 ms
+playable=14 withDuration=14        <- 修复前 playable=14 withDuration=0（MP3 全空）
+scan2 (cache): tracks=16 in 11 ms
+```
+
+> 缓存也要处理：`FolderIndex` 的 JSON 缓存把 null 时长也存下来了，不处理的话旧缓存会让修复
+> 永远不生效。`CACHE_SCHEMA` 升到 2（旧缓存整体丢弃），另外命中缓存但"可播放却没时长"时强制重探。
+
+### 17.3 本地文件的 HUD 图标：随机唱片
+
+* 原版曲目 → 唱片机方块（上一轮）；
+* **本地文件 → 22 张唱片里按文件路径哈希选一张**（稳定，不会每帧闪）；
+* SYSTEM → 系统封面图；其余 → 原占位图。
+
+`Items.MUSIC_DISC_*` 引用本身在类加载期是安全的（`Items` 在 bootstrap 就初始化完了），
+只有 `new ItemStack(...)` 必须惰性 —— 这点沿用上一轮的教训，图标按 track key 缓存。
+
+### 17.4 顺带
+
+* 启动后**自动恢复上次的本地文件夹**（只索引、不自动播放）。之前每次进游戏本地分类都是空的，
+  必须重新选一次文件夹。
+* `TuneSwapConfig#configDir()` 支持 `-Dtuneswap.configDir` 覆盖，用于在游戏外跑扫描探针
+  （`TuneSwapConfig` 内部有个嵌套类也叫 `System`，所以要用 `java.lang.System.getProperty`）。
+
+### 17.5 本轮验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL`，319 973 B |
+| 2 | MP3 时长 | 5/5 与 JLayer 交叉验证一致；真实目录 14/14 可播放文件都有时长 |
+| 3 | 缓存 | 二次扫描 109 ms → 11 ms，schema 2 |
+| 4 | mixin | 6/6 |
+
+### 17.6 仍需人工确认
+
+* 左上角弹窗是否显示「曲名 - 作者」（而不是 `tuneswap.custom.…`）；
+* 本地曲目的 HUD 进度条是否出现、是否走完；
+* 本地曲目的封面位是否是某张唱片（原版曲目仍应是唱片机方块）。
+
+---
+
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

@@ -1,5 +1,6 @@
 package com.tuneswap.hud;
 
+import com.tuneswap.TuneSwap;
 import com.tuneswap.TuneSwapClient;
 import com.tuneswap.audio.NowPlaying;
 import com.tuneswap.audio.PlaybackController;
@@ -13,6 +14,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.Locale;
 
@@ -27,12 +30,28 @@ public final class NowPlayingHud implements HudElement {
 
 	private final CoverArtProvider covers = new CoverArtProvider();
 
+	/** Vanilla tracks get the jukebox block icon; it is reused across frames, so build it once. */
+	private static final ItemStack JUKEBOX = new ItemStack(Items.JUKEBOX);
+
 	private String lastKey = "";
+	private String lastConfigSignature = "";
 	private long changedAt;
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker delta) {
 		TuneSwapConfig.Hud config = TuneSwapClient.CONFIG.hud;
+		long now = Util.getMillis();
+
+		// Re-arm the ON_CHANGE timer whenever the presentation changes. Without this, switching
+		// "on" while a track is already playing left the card hidden until the next track change,
+		// which reads as "the switch does nothing".
+		String signature = config.enabled + "|" + config.style + "|" + config.visibility + "|"
+				+ config.anchor + "|" + config.scale + "|" + config.opacity;
+		if (!signature.equals(lastConfigSignature)) {
+			lastConfigSignature = signature;
+			changedAt = now;
+		}
+
 		if (!config.enabled) {
 			return;
 		}
@@ -53,7 +72,6 @@ public final class NowPlayingHud implements HudElement {
 			// Only the SYSTEM idle hint keeps the footprint (PLAN §5.14.6).
 			return;
 		}
-		long now = Util.getMillis();
 		String key = info.hasTrack() ? info.key().asString() : (info.origin() + "|" + info.hint());
 		if (!key.equals(lastKey)) {
 			lastKey = key;
@@ -228,6 +246,14 @@ public final class NowPlayingHud implements HudElement {
 
 	private void drawCover(GuiGraphicsExtractor graphics, Minecraft minecraft, NowPlaying info,
 			int x, int y, int size, float alpha) {
+		// Vanilla tracks: show the jukebox block in the artwork slot. It reads as "a record player
+		// is the source" far better than the abstract equaliser glyph it used to fall back to.
+		if (info.key() != null && info.key().isVanilla()) {
+			covers.release();
+			drawJukebox(graphics, x, y, size);
+			return;
+		}
+
 		Identifier texture = covers.textureFor(info);
 		if (texture != null) {
 			try {
@@ -248,6 +274,19 @@ public final class NowPlayingHud implements HudElement {
 		graphics.fill(startX, baseY - 10, startX + barWidth, baseY, barColor);
 		graphics.fill(startX + barWidth + gap, baseY - 18, startX + barWidth * 2 + gap, baseY, barColor);
 		graphics.fill(startX + (barWidth + gap) * 2, baseY - 6, startX + (barWidth + gap) * 2 + barWidth, baseY, barColor);
+	}
+
+	/** Draws a 16x16 item icon scaled into a {@code size} square. */
+	private void drawJukebox(GuiGraphicsExtractor graphics, int x, int y, int size) {
+		try {
+			graphics.pose().pushMatrix();
+			graphics.pose().translate(x, y);
+			graphics.pose().scale(size / 16.0F, size / 16.0F);
+			graphics.item(JUKEBOX, 0, 0);
+			graphics.pose().popMatrix();
+		} catch (Exception e) {
+			TuneSwap.LOG.debug("Cannot render the jukebox icon", e);
+		}
 	}
 
 	private String ellipsize(Minecraft minecraft, String text, int maxWidth) {

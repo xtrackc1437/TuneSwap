@@ -80,6 +80,16 @@ public final class PlaybackController {
 	// ------------------------------------------------------------------ mode
 
 	public void setMode(PlaybackMode newMode) {
+		applyMode(newMode, true);
+	}
+
+	/**
+	 * @param resumeQueue when true and the new mode is LOCKED, playback restarts from the queue
+	 *                    cursor (that is what {@code /ts lock} should do). Callers that are about
+	 *                    to start a specific track pass false, otherwise the queue head is started
+	 *                    and immediately replaced - an audible double start.
+	 */
+	private void applyMode(PlaybackMode newMode, boolean resumeQueue) {
 		if (newMode == null || newMode == mode) {
 			return;
 		}
@@ -103,7 +113,7 @@ public final class PlaybackController {
 			TuneSwapClient.SYSTEM.stop();
 		}
 
-		if (mode == PlaybackMode.LOCKED) {
+		if (mode == PlaybackMode.LOCKED && resumeQueue) {
 			TrackKey next = queue.current();
 			if (next == null) {
 				next = queue.moveNext(false);
@@ -164,7 +174,9 @@ public final class PlaybackController {
 		if (mode == PlaybackMode.LOCKED) {
 			return true;
 		}
-		setMode(PlaybackMode.LOCKED);
+		// Do not let the mode switch start the queue head: the caller starts a specific track
+		// right after this (previously that produced two startPlaying calls per click).
+		applyMode(PlaybackMode.LOCKED, false);
 		return mode == PlaybackMode.LOCKED;
 	}
 
@@ -174,7 +186,7 @@ public final class PlaybackController {
 			return false;
 		}
 		if (mode != PlaybackMode.LOCKED) {
-			setMode(PlaybackMode.LOCKED);
+			applyMode(PlaybackMode.LOCKED, false);
 		}
 		queue.setEntries(new ArrayList<>(keys));
 		TrackKey first = queue.select(0);

@@ -584,9 +584,140 @@ Fabric 的入口点是按 key 惰性加载的，没装 ModMenu 时这段代码�
 
 * 点选后是否真的有声音（日志里 `Playback started:` 的 `active=` 会给出答案；若为 false 且随后
   出现 `went silent ... advancing`，说明虚拟音效没被引擎接受，需要继续查 `SoundBufferLibrary`）；
-* Swing 对话框在游戏前台是否可见（全屏独占模式下有可能被压在游戏窗口后面，必要时先切窗口化）；
+* ~~Swing 对话框是否可见~~ → 已作废：该实现在 headless 环境直接抛异常，第四轮换成游戏内浏览器（§14.2）；
 * 从 ModMenu 进入 GUI 后 ESC 是否回到模组列表；
 * 三态悬浮窗按钮的文案与观感。
+
+---
+
+## 14. 人工测试第四轮：点击全部失效 / 选择文件夹无反应 / HUD「开」不显示
+
+这一轮的核心发现值得单独记：**26.3 的鼠标按键编号是 1 基的**，一个 `!= 0` 的判断让
+所有自绘列表的点击静默失效了三轮。
+
+### 14.1 列表点击「什么都没发生」的真正原因
+
+```java
+if (event.button() != 0) {   // 旧代码
+    return false;
+}
+```
+
+上一轮日志里根本没有 `GUI play:` 行，说明 `playFromRows` 一次都没被调用过 —— 不是播放失败，
+是点击根本没进分支。javap 三处交叉证实 26.3 的编号是 **1=左、2=中、3=右**：
+
+| 位置 | 字节码 |
+|---|---|
+| `MouseHandler#onButton` | `button==1 → isLeftPressed`，`==2 → isMiddlePressed`，`==3 → isRightPressed` |
+| `AbstractWidget#isValidClickButton` | `return button == 1;`（只有 1 能按下控件） |
+| `ContainerEventHandler#mouseClicked` | `event.button()==1` 时才 `setDragging(true)` |
+
+所以按钮（走原版 `AbstractWidget`）一直是好的，只有我手写的那条列表分支整体死掉 —— 现象正好是
+「GUI 能开、按钮能点、列表点不动」。改成 `== 1`（左）/ `== 3`（右）后字节码里可以看到
+`iconst_1 / iconst_3` 两个比较。
+
+> 没有换用第三方 GUI 库：这不是「自绘列表」这条路线的缺陷，而是一个常量写错。换成任何一个库，
+> 只要那段判断还写着 `!= 0`，一样点不动。反过来，现在所有交互要么走原版 `Button`，要么走这条
+> 已经验证过的分支。若后续还要再加自定义控件，仍然建议优先用原版 `Button` / `ObjectSelectionList`。
+
+### 14.2 添加文件夹「失效」：headless 下的 HeadlessException
+
+日志（22:47）已经把答案写着：
+
+```
+Caused by: java.awt.HeadlessException
+    at java.awt.GraphicsEnvironment.checkHeadless
+    at java.swing.SwingUtilities$SharedOwnerFrame.<init>
+    at javax.swing.JFileChooser.createDialog
+```
+
+开发客户端带着 `java.awt.headless=true` 跑，`JFileChooser.showOpenDialog(null)` 在建共享 owner
+frame 时直接抛异常，对话框一个像素都没画出来 —— 按钮其实是通的，只是回调立刻失败。
+
+**处理**：删掉 `FolderPicker`（连同 Swing/AWT 依赖），新增 `FolderBrowserScreen` ——
+纯原版 `Button` 的游戏内目录浏览器：
+
+* 顶部显示当前路径与子文件夹数量；
+* 3 列 × 9 行分页，`<<` / `>>` 翻页，`上一级` 返回父目录；
+* 到盘根时自动列出其它盘符（`File.listRoots()`）；
+* 底部 `使用此文件夹` / `取消`，确认后回调 `LocalMusicService#loadFolder(path, true)` 并开始后台扫描。
+
+这条路径上没有任何原生句柄、没有 AWT，也不会把事件循环卡住。
+
+### 14.3 悬浮窗设成「开」仍不显示
+
+`ON_CHANGE` 的计时器只在**曲目 key 变化**时重置。如果切到「开」的时候已经有歌在放，`changedAt`
+还是很久以前的值，第一帧就判定「已经超过 5 s + 淡出」直接 return —— 看上去就是开关无效。
+
+现在把「呈现相关的配置」做成签名（`enabled|style|visibility|anchor|scale|opacity`），签名变化即
+重新计时。于是：开关切换、改形态/位置/缩放、切歌，都会从那一刻开始显示并淡出，符合 PLAN D5。
+
+### 14.4 原版曲目的封面位改成唱片机方块
+
+`drawCover` 原先对没有封面图的曲目画一个抽象均衡器图形。现在**原版曲目**直接画唱片机方块：
+
+```java
+graphics.pose().pushMatrix();
+graphics.pose().translate(x, y);
+graphics.pose().scale(size / 16.0F, size / 16.0F);
+graphics.item(JUKEBOX, 0, 0);      // ItemStack(Items.JUKEBOX)，静态复用
+graphics.pose().popMatrix();
+```
+
+26.3 已经没有 `textures/item/jukebox.png`（方块类物品走 item model），所以只能用
+`GuiGraphicsExtractor#item(...)` 走 `ItemDisplayContext.GUI` 的模型渲染，不能用 `blit`。
+SYSTEM 态仍用系统封面图，本地文件仍走原占位图。
+
+### 14.5 指令覆盖不到唱片 / 本地文件
+
+`/ts play` 和 `/ts list` 只遍历 `MusicLibrary`（`music.*` 音效池），唱片（`jukebox_song` 注册表）
+和扫描来的本地文件都不在里面。改成统一入口：
+
+```java
+entriesFor("all")  = 本地文件 + 唱片 + 全部 music.* 池
+entriesFor("discs")= 仅唱片
+entriesFor("local")= 仅本地文件
+```
+
+`resolve()` 现在按 **精确 id → 部分 id → 曲名/作者** 三级匹配，所以
+`/ts play aria math`、`/ts play minecraft:pigstep`、`/ts play 绿光` 都能命中。
+`/ts list` 会打印 `序号. 曲名 - 作者 [id]`；同时新增 **`/ts playall [分类]`** 一次把整个分类
+（默认 `all`，约 92 首）装进队列，这才是「播放全部音乐」。
+
+### 14.6 加入歌单
+
+之前 GUI 里根本没有入口（只能 `/ts playlist save` 存当前队列）。现在：
+
+* 列表行**右键** → 加入歌单；底部新增 `加入歌单` 按钮（对选中行生效，未选中时提示先选）；
+* 弹出 `AddToPlaylistScreen`（原版按钮）：列出已有歌单（含曲目数）、`新建歌单`、`取消`；
+* 重复曲目自动跳过，结果用 overlay 提示「已添加 N 首到「X」」。
+
+### 14.7 顺带修的两处
+
+* **底部按钮溢出**：旧布局在 544 宽（GUI 缩放 4）下最后一排算到 x=604，`悬浮窗` 和
+  `关闭` 直接被挤出屏幕右缘。重排为两行、收窄按钮，最右到 528。
+* **模式切换重复起播**：`playListFrom` / `playTrack` 先 `setMode(LOCKED)`，而 `setMode` 会
+  按队列头起播一次，紧接着又 `startTrack` 目标曲目 —— 每次点击两次 `startPlaying`。
+  现在 `applyMode(mode, resumeQueue)` 区分「`/ts lock` 要继续播队列」与「调用方马上要指定曲目」
+  两种情况，点击只起播一次。
+
+### 14.8 本轮验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL`，`tuneswap-0.1.0.jar` 314 516 B |
+| 2 | 点击判定 | `javap -c TuneSwapScreen#mouseClicked`：`button==1`、`button==3` 两次比较 |
+| 3 | 旧实现清理 | `grep -r FolderPicker src/` 无结果；`javax.swing` 引用全部消失 |
+| 4 | mixin | `tools/verify_mixins.py`：6 个 mixin / 8 个成员，0 失败 |
+| 5 | 语言键 | 中英各 89 键完全一致；代码引用的静态键无缺失 |
+| 6 | 产物 | `AddToPlaylistScreen`、`FolderBrowserScreen` 已打包 |
+
+### 14.9 仍需人工确认
+
+* 点一行是否**立刻出声**（日志应出现 `GUI play: '...' (n of m queued)` 紧跟 `Playback started:`）；
+* 右键 / `加入歌单` 按钮弹出的界面在 544×313 下是否放得下（8 个歌单 + 2 个按钮 ≈ 240 px 高）；
+* 目录浏览器在真实路径下的分页与盘符切换（这条我只能保证逻辑，看不到像素）；
+* HUD 切到「开」后是否在 5 s 内出现并淡出，以及唱片机方块的观感。
 
 ---
 

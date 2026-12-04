@@ -6,6 +6,8 @@ import com.tuneswap.audio.TrackKey;
 import com.tuneswap.config.TuneSwapConfig;
 import com.tuneswap.metadata.TrackMeta;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -48,18 +50,31 @@ public final class LocalMusicService {
 	}
 
 	public void pickAndLoad() {
-		FolderPicker.pickFolder((folder, error) -> {
-			if (error != null) {
-				statusLine = "error: " + error;
-				TuneSwap.LOG.warn("Folder picker error: {}", error);
-				return;
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft == null || minecraft.gui == null) {
+			statusLine = "no client";
+			return;
+		}
+		Path start = startDirectory();
+		Screen parent = minecraft.gui.screen();
+		// Open on the client thread - the caller may be a command, a key binding or a widget.
+		minecraft.execute(() -> minecraft.gui.setScreen(
+				new FolderBrowserScreen(parent, start, folder -> loadFolder(folder, true))));
+	}
+
+	private static Path startDirectory() {
+		try {
+			String last = TuneSwapClient.CONFIG == null ? null : TuneSwapClient.CONFIG.local.last_folder;
+			if (last != null && !last.isBlank()) {
+				Path path = Path.of(last);
+				if (java.nio.file.Files.isDirectory(path)) {
+					return path;
+				}
 			}
-			if (folder == null) {
-				statusLine = "cancelled";
-				return;
-			}
-			loadFolder(folder, true);
-		});
+		} catch (Exception ignored) {
+			// fall back to the browser default
+		}
+		return null;
 	}
 
 	public void loadFolder(Path folder, boolean playAfterScan) {
@@ -95,7 +110,12 @@ public final class LocalMusicService {
 			TuneSwap.LOG.info("Folder scan finished: {}", statusLine);
 
 			if (playAfterScan && !scanned.isEmpty()) {
-				Minecraft.getInstance().execute(() -> {
+				Minecraft minecraft = Minecraft.getInstance();
+				minecraft.execute(() -> {
+					if (minecraft.player != null) {
+						minecraft.player.sendOverlayMessage(
+								Component.translatable("tuneswap.local.scan_done", scanned.size()));
+					}
 					List<TrackKey> keys = new ArrayList<>();
 					for (LocalTrack track : scanned) {
 						if (track.playable()) {

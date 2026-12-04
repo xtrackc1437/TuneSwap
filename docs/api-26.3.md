@@ -78,6 +78,11 @@ HudElementRegistry.addLast(Identifier, HudElement);
 * `text(Font, Component, int x, int y, int argb)` (also `String` / `FormattedCharSequence` overloads)
 * `blit(Identifier, int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1)`
 * `blitSprite(RenderPipeline, Identifier, int, int, int, int)`
+* `item(ItemStack, int x, int y)` / `item(ItemStack, int x, int y, int seed)` / `fakeItem(...)`
+  — a 16×16 GUI item icon anchored at `(x, y)`, built from the item model resolver with
+  `ItemDisplayContext.GUI`. Scale it with `pose().pushMatrix()/translate/scale/popMatrix()` to get a
+  bigger block view (there is no `textures/item/jukebox.png` in 26.3 — block items are model-driven,
+  so `blit` is **not** an option for them)
 * `guiWidth()`, `guiHeight()`, `pose()` → `org.joml.Matrix3x2fStack`
 
 > **`blit` signature, verified twice** (it is easy to get wrong — an earlier note in this file
@@ -96,20 +101,55 @@ HudElementRegistry.addLast(Identifier, HudElement);
 * `extractRenderState` iterates the `renderables` list, so `super.extractRenderState(...)` draws widgets;
 * `extractBackground(GuiGraphicsExtractor, int, int, float)` replaces `renderBackground`.
 
+### 3.1 Mouse buttons are **1-based** (this one silently kills every hand-written click handler)
+
+`MouseHandler#onButton` builds `MouseButtonEvent(x, y, MouseButtonInfo)` and calls
+`Screen#mouseClicked(MouseButtonEvent, boolean)` directly, so an override of that method *is*
+reached. The trap is the button id:
+
+| Evidence | Bytecode |
+|---|---|
+| `MouseHandler#onButton` | `button == 1` → `isLeftPressed`, `== 2` → `isMiddlePressed`, `== 3` → `isRightPressed` |
+| `AbstractWidget#isValidClickButton` | `return button == 1;` (only the left button presses a widget) |
+| `ContainerEventHandler#mouseClicked` | sets dragging when `event.button() == 1` |
+
+So **1 = left, 2 = middle, 3 = right** — *not* the GLFW numbering that older versions exposed.
+A handler written as `if (event.button() != 0) return false;` compiles, builds, and then never runs
+a single time. (Vanilla widgets keep working, which makes it look like "only my custom list is
+broken".) Correct: `event.button() == 1` for left, `== 3` for right.
+
+Also note `ContainerEventHandler#mouseClicked` returns **true** whenever a child widget sits under
+the cursor, even if that widget did not handle the click — so call `super` first and bail out, as
+`TuneSwapScreen` does.
+
+### 3.2 Backgrounds
+
+`extractRenderStateWithTooltipAndSubtitles` calls `extractBackground` **before** `extractRenderState`.
+Calling `extractBackground` again from `extractRenderState` re-enters `extractBlurredBackground`,
+which asserts "Can only blur once per frame". And `Screen#isInGameUi()` defaults to `false`, which
+selects the *title screen* branch (panorama + blur); override it with `level != null` to get the
+in-world dim gradient.
+
 ## 4. Registry / metadata
 
 * `Registries.JUKEBOX_SONG` → `Registry<JukeboxSong>` via `minecraft.level.registryAccess().lookupOrThrow(...)`;
 * `JukeboxSong(Holder<SoundEvent>, Component description, float lengthInSeconds, int comparatorOutput)`;
 * `Identifier.toShortLanguageKey()` → `music.game.calm1`; `assets/minecraft/lang/en_us.json` ships **70** `music.*` keys and **22** `jukebox_song.*` keys, all formatted `Artist - Title`.
 
-## 5. SDL3 folder picker
+## 5. Folder picker — both native/desktop routes abandoned
 
-`org.lwjgl.sdl.SDLDialog.SDL_ShowOpenFolderDialog(SDL_DialogFileCallbackI, long userdata, long window, CharSequence defaultLocation, boolean allowMany)`
+Recorded for the next person who tries one of them:
 
-* `Window#handle()` supplies the window handle;
-* the callback runs off-thread and delivers a `char**` list (NULL pointer = error, empty list = cancel);
-* the list must be released with `SDLStdinc.nSDL_free(long)`;
-* `SDLError.SDL_GetError()` yields the failure text.
+* **SDL3** `org.lwjgl.sdl.SDLDialog.SDL_ShowOpenFolderDialog(callback, userdata, window, defaultLocation, allowMany)`
+  — runs on the render thread and drives the same SDL instance as the game window. Cancelling froze
+  the client; picking a folder killed the process seconds later. No Java crash report, no
+  `hs_err_pid` — native.
+* **Swing** `JFileChooser` — the dev client runs with `java.awt.headless=true`, so
+  `SwingUtilities.getSharedOwnerFrame()` → `new Frame()` throws
+  `java.awt.HeadlessException` (log 22:47). Nothing is shown at all.
+
+What works: `FolderBrowserScreen` — plain vanilla `Button`s inside a `Screen`. No AWT, no native
+handles, and click routing is the same path the rest of the game uses.
 
 ## 6. Mixin targets (all verified existing with these exact signatures)
 

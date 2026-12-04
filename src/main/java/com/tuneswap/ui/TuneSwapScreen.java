@@ -39,6 +39,15 @@ public final class TuneSwapScreen extends Screen {
 			String note) {
 	}
 
+	/**
+	 * 26.3 encodes mouse buttons 1-based ({@code MouseButtonInfo#button()}: 1 = left, 2 = middle,
+	 * 3 = right). Proof: {@code AbstractWidget#isValidClickButton} accepts only {@code == 1} and
+	 * {@code MouseHandler#onButton} maps 1/2/3 onto isLeft/isMiddle/isRightPressed. Checking
+	 * {@code == 0} (the old GLFW numbering) made every row click fall through silently.
+	 */
+	private static final int MOUSE_LEFT = 1;
+	private static final int MOUSE_RIGHT = 3;
+
 	private static final int LEFT_WIDTH = 118;
 	private static final int ROW_HEIGHT = 14;
 	private static final int HEADER_HEIGHT = 32;
@@ -148,7 +157,7 @@ public final class TuneSwapScreen extends Screen {
 
 	private void buildFooter() {
 		int y = this.height - FOOTER_HEIGHT + 4;
-		int buttonWidth = 58;
+		int buttonWidth = 54;
 		int x = LEFT_WIDTH + 8;
 
 		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.play"), b -> {
@@ -181,16 +190,19 @@ public final class TuneSwapScreen extends Screen {
 		addRenderableWidget(Button.builder(repeatLabel(), b -> {
 			TuneSwapClient.CONTROLLER.setRepeat(TuneSwapClient.CONTROLLER.queue().repeat().cycled());
 			b.setMessage(repeatLabel());
-		}).bounds(x, y, 74, 18).build());
+		}).bounds(x, y, buttonWidth, 18).build());
 
-		x += 78;
+		x += buttonWidth + 4;
 		addRenderableWidget(Button.builder(shuffleLabel(), b -> {
 			boolean next = !TuneSwapClient.CONTROLLER.queue().shuffle();
 			TuneSwapClient.CONTROLLER.setShuffle(next);
 			b.setMessage(shuffleLabel());
-		}).bounds(x, y, 74, 18).build());
+		}).bounds(x, y, buttonWidth, 18).build());
 
-		x += 78;
+		// Second row. Widths are chosen so the whole row still fits a 544 px wide GUI (scale 4):
+		// the previous layout ended at x=604 and pushed the HUD button off screen.
+		int y2 = y + 22;
+		x = LEFT_WIDTH + 8;
 		addRenderableWidget(Button.builder(hudLabel(), b -> {
 			TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
 			// off -> on (fade after each change) -> always -> off
@@ -204,25 +216,30 @@ public final class TuneSwapScreen extends Screen {
 			}
 			TuneSwapClient.CONFIG.save();
 			b.setMessage(hudLabel());
-		}).bounds(x, y, 74, 18).build());
+		}).bounds(x, y2, 78, 18).build());
 
-		int y2 = y + 22;
+		x += 82;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.add_playlist"),
+				b -> openAddToPlaylistFromFooter()).bounds(x, y2, 78, 18).build());
+
+		x += 82;
 		addRenderableWidget(Button.builder(discRuleLabel(), b -> {
 			TuneSwapConfig.Rule rule = TuneSwapClient.CONFIG.priority.disc;
 			rule.mode = nextPriority(rule.mode);
 			TuneSwapClient.CONFIG.save();
 			b.setMessage(discRuleLabel());
-		}).bounds(LEFT_WIDTH + 8, y2, 120, 18).build());
+		}).bounds(x, y2, 88, 18).build());
 
+		x += 92;
 		addRenderableWidget(Button.builder(noteRuleLabel(), b -> {
 			TuneSwapConfig.Rule rule = TuneSwapClient.CONFIG.priority.noteblock;
 			rule.mode = nextPriority(rule.mode);
 			TuneSwapClient.CONFIG.save();
 			b.setMessage(noteRuleLabel());
-		}).bounds(LEFT_WIDTH + 132, y2, 120, 18).build());
+		}).bounds(x, y2, 88, 18).build());
 
 		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.close"), b -> this.onClose())
-				.bounds(this.width - 66, y2, 58, 18).build());
+				.bounds(this.width - 58, y2, 50, 18).build());
 	}
 
 	private static String nextPriority(String current) {
@@ -520,7 +537,8 @@ public final class TuneSwapScreen extends Screen {
 		if (super.mouseClicked(event, doubleClick)) {
 			return true;
 		}
-		if (event.button() != 0) {
+		int button = event.button();
+		if (button != MOUSE_LEFT && button != MOUSE_RIGHT) {
 			return false;
 		}
 
@@ -548,6 +566,14 @@ public final class TuneSwapScreen extends Screen {
 			return true;
 		}
 
+		if (button == MOUSE_RIGHT) {
+			// Right click = "put this row into a playlist" (PLAN §5.11).
+			if (row.key() != null && row.playable()) {
+				openAddToPlaylist(row);
+			}
+			return true;
+		}
+
 		if (row.playable() && row.key() != null) {
 			playFromRows(row);
 			rebuildRows();
@@ -560,6 +586,28 @@ public final class TuneSwapScreen extends Screen {
 			return true;
 		}
 		return true;
+	}
+
+	/** Adds the focused row (or the whole visible list) to a playlist. */
+	private void openAddToPlaylist(Row row) {
+		if (this.minecraft == null || row == null || row.key() == null) {
+			return;
+		}
+		List<TrackKey> keys = new ArrayList<>();
+		keys.add(row.key());
+		this.minecraft.gui.setScreen(new AddToPlaylistScreen(keys, this));
+	}
+
+	/** Used by the footer button: everything playable in the current view, or just the selection. */
+	private void openAddToPlaylistFromFooter() {
+		Row row = selectedRow >= 0 && selectedRow < rows.size() ? rows.get(selectedRow) : null;
+		if (row == null || row.key() == null || !row.playable()) {
+			if (this.minecraft != null && this.minecraft.player != null) {
+				this.minecraft.player.sendOverlayMessage(Component.translatable("tuneswap.add_to_playlist.select_first"));
+			}
+			return;
+		}
+		openAddToPlaylist(row);
 	}
 
 	@Override
@@ -583,8 +631,11 @@ public final class TuneSwapScreen extends Screen {
 	@Override
 	public void tick() {
 		super.tick();
-		// keep the queue view in sync while the track changes
+		// keep the queue / freshly scanned folder views in sync while the controller advances
 		if (view == View.QUEUE) {
+			rebuildRows();
+		} else if (view == View.LIBRARY && "local".equals(selectedCategory)) {
+			// the scan finishes on a worker thread, so the list has to be refreshed by itself
 			rebuildRows();
 		}
 	}

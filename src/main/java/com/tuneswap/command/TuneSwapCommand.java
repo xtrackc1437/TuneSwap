@@ -9,8 +9,11 @@ import com.tuneswap.audio.PlaybackController;
 import com.tuneswap.audio.PlaybackMode;
 import com.tuneswap.audio.TrackKey;
 import com.tuneswap.config.TuneSwapConfig;
+import com.tuneswap.library.JukeboxLibrary;
 import com.tuneswap.library.LibraryTrack;
 import com.tuneswap.library.TrackCategory;
+import com.tuneswap.local.LocalTrack;
+import com.tuneswap.metadata.TrackMeta;
 import com.tuneswap.playlist.QueueState;
 import com.tuneswap.priority.PriorityMode;
 import com.tuneswap.ui.TuneSwapScreen;
@@ -24,6 +27,7 @@ import net.minecraft.network.chat.Component;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Client side {@code /tuneswap} command (alias {@code /ts}).
@@ -63,6 +67,12 @@ public final class TuneSwapCommand {
 									context.getSource().sendFeedback(Component.translatable("tuneswap.command.playing", key.id()));
 									return 1;
 								})))
+				.then(ClientCommands.literal("playall")
+						.then(ClientCommands.argument("category", StringArgumentType.word())
+								.suggests((context, builder) -> SharedSuggestionProvider.suggest(categoryIds(), builder))
+								.executes(context -> playAll(context.getSource(),
+										StringArgumentType.getString(context, "category"))))
+						.executes(context -> playAll(context.getSource(), "all")))
 				.then(ClientCommands.literal("next").executes(context -> {
 					TuneSwapClient.CONTROLLER.next();
 					context.getSource().sendFeedback(Component.translatable("tuneswap.command.next"));
@@ -248,6 +258,25 @@ public final class TuneSwapCommand {
 				}));
 	}
 
+	/** Queues a whole category - the "play all the music" case (music pools + discs + local). */
+	private static int playAll(FabricClientCommandSource source, String categoryId) {
+		List<TrackKey> keys = new ArrayList<>();
+		for (Entry entry : entriesFor(categoryId)) {
+			keys.add(entry.key());
+		}
+		if (keys.isEmpty()) {
+			source.sendError(Component.translatable("tuneswap.command.empty_category", categoryId));
+			return 0;
+		}
+		TuneSwapClient.CONTROLLER.setShuffle(TuneSwapClient.CONFIG.playlists.shuffle);
+		if (!TuneSwapClient.CONTROLLER.playQueueOf(keys, "command:" + categoryId)) {
+			source.sendError(Component.translatable("tuneswap.command.cannot_play"));
+			return 0;
+		}
+		source.sendFeedback(Component.translatable("tuneswap.command.queued", keys.size(), categoryId));
+		return 1;
+	}
+
 	private static int setHud(FabricClientCommandSource source, boolean enabled, String visibility) {
 		TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
 		hud.enabled = enabled;
@@ -308,13 +337,101 @@ public final class TuneSwapCommand {
 		source.sendFeedback(Component.literal("local: " + TuneSwapClient.LOCAL.statusLine()));
 	}
 
-	private static void listCategory(FabricClientCommandSource source, String categoryId) {
-		TrackCategory category = TuneSwapClient.LIBRARY.category(categoryId);
-		source.sendFeedback(Component.literal(categoryId + " (" + category.size() + ")"));
-		int index = 1;
-		for (LibraryTrack track : category.tracks()) {
-			source.sendFeedback(Component.literal(index++ + ". " + track.soundLocation()));
+	private record Entry(TrackKey key, String title, String artist, String id) {
+	}
+
+	/**
+	 * Every track the commands can address, for one category id. {@code all} means "everything the
+	 * player can actually hear": the {@code music.*} pools, the jukebox discs and any scanned local
+	 * folder. The GUI uses the same three sources, so the command list no longer stops at the
+	 * vanilla background music.
+	 */
+	private static List<Entry> entriesFor(String categoryId) {
+		List<Entry> list = new ArrayList<>();
+		boolean all = "all".equals(categoryId);
+		boolean local = "local".equals(categoryId);
+		boolean discs = "discs".equals(categoryId);
+
+		if (all || local) {
+			for (LocalTrack track : TuneSwapClient.LOCAL.tracks()) {
+				list.add(new Entry(track.key(), track.displayTitle(),
+						track.artist() == null ? "" : track.artist(), track.path()));
+			}
+			if (local) {
+				return list;
+			}
 		}
+
+		if (all || discs) {
+			for (JukeboxLibrary.DiscEntry disc : TuneSwapClient.JUKEBOX.entries()) {
+				TrackMeta meta = TuneSwapClient.METADATA.forDisc(disc.songId(), disc.description(), disc.lengthSeconds());
+				list.add(new Entry(disc.key(), meta.displayTitle(disc.songId().getPath()),
+						meta.artist() == null ? "" : meta.artist(), disc.songId().toString()));
+			}
+			if (discs) {
+				return list;
+			}
+		}
+
+		for (LibraryTrack track : TuneSwapClient.LIBRARY.category(categoryId).tracks()) {
+			TrackMeta meta = TuneSwapClient.METADATA.forSound(track.soundLocation());
+			list.add(new Entry(track.key(), meta.displayTitle(track.soundLocation().getPath()),
+					meta.artist() == null ? "" : meta.artist(), track.soundLocation().toString()));
+		}
+		return list;
+	}
+
+	private static void listCategory(FabricClientCommandSource source, String categoryId) {
+		List<Entry> entries = entriesFor(categoryId);
+		source.sendFeedback(Component.literal(categoryId + " (" + entries.size() + ")"));
+		int index = 1;
+		for (Entry entry : entries) {
+			if (index > 200) {
+				source.sendFeedback(Component.literal("... " + (entries.size() - 200) + " more"));
+				break;
+			}
+			String artist = entry.artist().isBlank() ? "" : " - " + entry.artist();
+			source.sendFeedback(Component.literal(index++ + ". " + entry.title() + artist
+					+ " [" + entry.id() + "]"));
+		}
+	}
+
+	private static TrackKey resolve(String query) {
+		TrackKey parsed = TrackKey.parse(query);
+		if (parsed != null) {
+			return parsed;
+		}
+		List<Entry> entries = entriesFor("all");
+		// 1) exact id (sound location, disc id or local file path)
+		for (Entry entry : entries) {
+			if (entry.id().equalsIgnoreCase(query)) {
+				return entry.key();
+			}
+		}
+		String needle = query.toLowerCase(Locale.ROOT);
+		// 2) partial id
+		for (Entry entry : entries) {
+			if (entry.id().toLowerCase(Locale.ROOT).contains(needle)) {
+				return entry.key();
+			}
+		}
+		// 3) title or artist, which is what a player actually types
+		for (Entry entry : entries) {
+			if (entry.title().toLowerCase(Locale.ROOT).contains(needle)
+					|| entry.artist().toLowerCase(Locale.ROOT).contains(needle)) {
+				return entry.key();
+			}
+		}
+		TuneSwap.LOG.debug("No track matched '{}'", query);
+		return null;
+	}
+
+	private static List<String> trackIds() {
+		List<String> ids = new ArrayList<>();
+		for (Entry entry : entriesFor("all")) {
+			ids.add(entry.id());
+		}
+		return ids;
 	}
 
 	private static List<String> playlistNames() {
@@ -332,33 +449,6 @@ public final class TuneSwapCommand {
 			}
 		}
 		return null;
-	}
-
-	private static TrackKey resolve(String query) {
-		TrackKey parsed = TrackKey.parse(query);
-		if (parsed != null) {
-			return parsed;
-		}
-		for (LibraryTrack track : TuneSwapClient.LIBRARY.allTracks()) {
-			if (track.soundLocation().toString().equals(query) || track.soundLocation().getPath().equals(query)) {
-				return track.key();
-			}
-		}
-		for (LibraryTrack track : TuneSwapClient.LIBRARY.allTracks()) {
-			if (track.soundLocation().toString().contains(query)) {
-				return track.key();
-			}
-		}
-		TuneSwap.LOG.debug("No track matched '{}'", query);
-		return null;
-	}
-
-	private static List<String> trackIds() {
-		List<String> ids = new ArrayList<>();
-		for (LibraryTrack track : TuneSwapClient.LIBRARY.allTracks()) {
-			ids.add(track.soundLocation().toString());
-		}
-		return ids;
 	}
 
 	private static List<String> categoryIds() {

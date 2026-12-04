@@ -108,6 +108,7 @@ HudElementRegistry.addLast(Identifier, HudElement);
 | `MinecraftMixin` | `net.minecraft.client.Minecraft` | `getSituationalMusic()`, `getMusicVolume()` |
 | `SoundManagerMixin` | `net.minecraft.client.sounds.SoundManager` | `getSoundEvent(Identifier)` |
 | `MusicManagerMixin` | `net.minecraft.client.sounds.MusicManager` | `getCurrentMusicTranslationKey()` |
+| `SoundBufferLibraryMixin` | `net.minecraft.client.sounds.SoundBufferLibrary` | `getStream(Identifier, boolean)` |
 | `MusicManagerAccessor` | same | `currentMusic`, `nextSongDelay` |
 | `WeighedSoundEventsAccessor` | `WeighedSoundEvents` | `list` |
 

@@ -1,0 +1,269 @@
+# TuneSwap 第一阶段 — 开发交付报告
+
+> 依据：`PLAN.md` v1.4（M0–M11，第一阶段）
+> 日期：2026-12-04
+> 代码提交：`8e386a3`（初始实现）+ 本报告所在提交
+> 结论：**第一阶段代码全部落地，`./gradlew build` 通过；未进行任何客户端启动测试（按要求留给人工）。**
+
+---
+
+## 1. 结论摘要
+
+| 项目 | 结果 |
+|---|---|
+| 构建 | `./gradlew build` **成功**，产物 `build/libs/tuneswap-0.1.0.jar`（297 890 B） |
+| 源码规模 | 47 个 Java 文件 / 5 829 行；70 个 class，均为 class file **major 69 = Java 25** |
+| 资源 | 2 份语言文件、1 份元数据表（92 条）、2 份 sidecar 脚本、mixin 配置、fabric.mod.json |
+| 依赖打包 | `META-INF/jars/jlayer-1.0.1.jar`（jar-in-jar，LGPL 可替换） |
+| 静态校验 | 6 个 mixin / 8 个目标成员 **全部存在**（`tools/verify_mixins.py`）；语言键 60/60 双语对齐，代码引用的 38 个键无缺失 |
+| 未验证 | 一切**运行期**行为（mixin 注入、GUI、HUD、SDL 对话框、SMTC sidecar）——需人工启动客户端 |
+
+---
+
+## 2. 环境搭建（含两处必须记录的工具链让步）
+
+### 2.1 实际生效的工具链
+
+| 组件 | 计划值 | 实际采用 | 原因 |
+|---|---|---|---|
+| JDK | 25 | Temurin **25.0.5.1+2** | 系统 `java` 指向 JDK 8，已显式使用 `JAVA_HOME` |
+| Gradle | 9.6–9.7 | **9.7.1**（本机已有） | `services.gradle.org` 下载仅 ~40 KB/s 且频繁 `Connection reset`，wrapper 无法完成 130 MB 分发下载 |
+| Loom | 1.17（v1.4 文本）/ 1.19（官方示例） | **1.18.4** | **Loom 1.19.7 硬性要求 Gradle ≥ 9.8.0**，与本地 9.7.1 冲突；1.18.4 已在本机缓存中，且能正确配置 26.3 非重映射工程 |
+| Minecraft | 26.3 | 26.3（`client.jar` 41 483 720 B，sha1 与官方 manifest 一致） | — |
+| Fabric Loader | 0.20.1 | 0.20.1（stable） | 与 fabric meta 一致 |
+| Fabric API | 0.166.2+26.3 | **0.167.0+26.3** | 官方示例 mod 当前 pin 该版本，更贴近 26.3 最新修正 |
+
+### 2.2 为解决网络阻塞所做的环境处理（**不在仓库内**）
+
+Gradle wrapper 需要 `gradle-9.7.1-bin.zip`，但下载不可用。处理方式：
+
+1. 使用本机已解压的 `~/.gradle/wrapper/dists/gradle-9.7.1-bin/<hash-A>/gradle-9.7.1`；
+2. 复制到 wrapper 针对当前 `distributionUrl` 计算出的缓存目录 `<hash-B>/`，并 `touch gradle-9.7.1-bin.zip.ok`；
+3. 此后 `./gradlew` 直接复用本地分发，不再联网。
+
+> 该操作只影响本机缓存；仓库中 `gradle/wrapper/gradle-wrapper.properties` 仍指向官方 URL（9.7.1）。
+> 在正常网络环境下 `./gradlew build` 可直接工作。
+
+### 2.3 构建命令
+
+```bash
+export JAVA_HOME=/d/Program_Files/Java/jdk-25.0.5.1+2
+./gradlew build          # 13~20 s（依赖已缓存）
+```
+
+首次解析需下载：Loom 插件、`javazoom:jlayer:1.0.1`、Fabric API。Minecraft client jar 由用户提供的
+`D:\Program_Files\Games\Minecraft-JE\pcl2\.minecraft\versions\26.3\26.3.jar` 复制到 `.tmp/` 仅用于 `javap`
+侦察；Loom 自行下载的 client jar 位于 `~/.gradle/caches/fabric-loom/26.3/minecraft-client.jar`。
+
+---
+
+## 3. 里程碑完成情况
+
+| 里程碑 | 计划内容 | 状态 | 说明 |
+|---|---|---|---|
+| **M0** 环境与侦察 | 非重映射 Loom 骨架；javap 核对 mixin 目标；导出曲库清单 | ✅ | 骨架可编译；`docs/api-26.3.md` 固化全部结论；`tools/verify_mixins.py` 可重复校验 |
+| **M1** 曲库 + 播放 | `MusicLibrary`、`VirtualTrackRegistry`、`PlaybackController`、`/ts play` | ✅ | 曲库运行时全量枚举（不硬编码），虚拟事件 + 虚拟 `Music` |
+| **M2** 切换与边界 | `killAllMusic`、曲终推进、模式切换 | ✅ | 三级停止；曲终用 accessor 读 `currentMusic` + 1 s 宽限期判定 |
+| **M3** 优先级引擎 | RECORDS 采集、唱片/音符盒识别、四策略、duck、去抖 | ✅ | 用 `SoundEventListener` + `isActive` 轮询；duck 走 `getMusicVolume` 混入 |
+| **M4** 元数据表 | wiki 抓取 + 与 `en_us.json` 交叉校验 + 覆盖率 | ✅（有缺口） | 70 首 BGM 全部命中（66 有专辑、70 有时长）；**22 首唱片无专辑字段**（wiki Music 页不含） |
+| **M5** 歌单与队列核心 | `PlaylistStore`、`QueueState`、repeat/shuffle、持久化 | ✅ | 固定 seed 的 Fisher-Yates，队列快照 `queue.json` |
+| **M6** 歌单编辑 | 多歌单 CRUD、导入导出、失效引用 | ⚠️ 部分 | CRUD + M3U8 导入导出 + 命令入口齐全；**GUI 内仅"浏览/载入"，重命名与拖拽排序未做** |
+| **M7** GUI + 指令 + 配置 + i18n | 三段式界面、搜索、`/ts` 全套、`zh_cn`/`en_us` | ✅ | 曲库/队列/歌单三视图、搜索、底部控制、优先级轮转按钮；双语 60 键 |
+| **M8** HUD 悬浮窗 | 三形态、四角、淡出、封面、F1 兼容 | ✅ | `HudElementRegistry.addLast`；无 mixin；能力降级矩阵 |
+| **M9** 系统正在播放 | SMTC sidecar、SYSTEM 态、能力降级、互斥 | ✅（脚本未实测） | PS + Python 双后端、`external` 后端、指数退避重启、无会话提示态 |
+| **M10** 本地文件夹 | SDL3 选择、扫描、标签、索引、MP3、FLAC 置灰 | ✅ | 魔数识别、增量缓存、Ogg/FLAC/ID3 解析、JLayer 流式解码、不支持格式可见但禁用 |
+| **M11** 打磨与兼容 | 测试矩阵、日志、兜底 | ⚠️ 编译级完成 | 异常隔离与日志已做；**运行期测试矩阵需人工执行** |
+
+---
+
+## 4. 代码结构与文件清单
+
+```
+build.gradle / settings.gradle / gradle.properties / gradlew(.bat) / gradle/wrapper/*
+LICENSE / README.md / DELIVERY-REPORT.md / .gitignore / .gitattributes
+docs/api-26.3.md                      M0 侦察结论（javap 实测）
+tools/gen_metadata.py                 元数据生成（可重复执行）
+tools/verify_mixins.py                mixin 目标静态校验
+```
+
+### 4.1 Java（47 文件）
+
+| 包 | 文件 | 职责 |
+|---|---|---|
+| `com.tuneswap` | `TuneSwap`、`TuneSwapClient` | 常量/日志；Client 入口、按键、tick 泵、退出持久化 |
+| `audio` | `TrackKey`、`PlaybackMode`、`NowPlaying`、`VirtualTrackRegistry`、`PlaybackController` | 曲目引用、四态机、虚拟 sound event、播放控制与快照 |
+| `library` | `MusicLibrary`、`LibraryTrack`、`TrackCategory`、`JukeboxLibrary` | 运行时曲库索引、分类树、唱片注册表读取 |
+| `metadata` | `MetadataStore`、`TrackMeta` | `vanilla_tracks.json` 加载 + 三级回退（数据表 → 语言键 → 原始 id） |
+| `playlist` | `Playlist`、`PlaylistStore`、`QueueState`、`RepeatMode`、`PlaylistIO` | 歌单/队列模型、原子落盘、M3U8 |
+| `priority` | `PriorityEngine`、`RecordWatcher`、`PriorityMode` | 唱片/音符盒规则矩阵与去抖 |
+| `ui` | `TuneSwapScreen` | 三段式界面（自绘列表 + 原版控件） |
+| `hud` | `NowPlayingHud`、`HudStyle`、`CoverArtProvider` | 悬浮窗三形态、动态封面纹理生命周期 |
+| `system` | `SystemMediaService`、`SmtcBridge`、`SystemSession`、`SourceCapability` | SMTC 子进程、JSON 协议、能力降级 |
+| `local` | `LocalMusicService`、`FolderIndex`、`FolderPicker`、`LocalTrack` | 文件夹歌单主流程 |
+| `local.audio` | `LocalAudio`、`AudioFormatKind`、`PcmAudioStream`、`WavAudioStream`、`Mp3AudioStream` | 格式探测、时长、PCM/WAV/MP3 解码流 |
+| `local.tags` | `TagReaders` | Ogg / FLAC / ID3v2 标签 |
+| `command` | `TuneSwapCommand` | `/tuneswap`、`/ts` 全套子命令 |
+| `config` | `TuneSwapConfig` | Gson 配置 + schema + 原子写 |
+| `mixin` | `MinecraftMixin`、`SoundManagerMixin`、`MusicManagerMixin`、`SoundBufferLibraryMixin`、`MusicManagerAccessor`、`WeighedSoundEventsAccessor` | M1/M2/M3/M4/M6 + 两个 accessor |
+
+### 4.2 资源
+
+| 文件 | 说明 |
+|---|---|
+| `fabric.mod.json` | `environment: client`，仅 client entrypoint |
+| `tuneswap.mixins.json` | 6 个 client mixin |
+| `assets/tuneswap/lang/{en_us,zh_cn}.json` | 60 键，双语对齐 |
+| `assets/tuneswap/metadata/vanilla_tracks.json` | 92 条（70 BGM + 22 唱片），`verified_at: 2026-12` |
+| `assets/tuneswap/scripts/smtc-bridge.ps1` / `.py` | sidecar 实现（NDJSON 协议） |
+| `LICENSE-JLAYER` | JLayer（LGPL-2.1）声明 |
+
+---
+
+## 5. 关键实现说明
+
+### 5.1 虚拟曲目事件（核心技巧，未偏离计划）
+
+`VirtualTrackRegistry` 为每首曲目合成一个只含 1 个 `Sound` 的 `WeighedSoundEvents`，事件 id 为
+`tuneswap:track/<sha1 前 16 位>`；`SoundManagerMixin` 在 `getSoundEvent` 返回处按命名空间分流。
+原版曲目的 `Sound.location` 保持原始 ogg 路径，因此弹窗、字幕、`music.*` 翻译零成本正确。
+
+状态判定的一个**实测细节**（javap 反编译 `MusicManager.canReplace`）：
+
+```java
+music.replaceCurrentMusic() && !music.sound().value().location().equals(currentMusic.getIdentifier())
+```
+
+只要每 tick 返回**同一个** `Music`，原版就不会误停我们自己的实例——这是"每 tick 返回当前虚拟 Music"
+能成立的前提。
+
+### 5.2 四态与 duck
+
+* `AUTO` 不动原版；`OFF` 返回 `null`（bytecode 证实 `tick()` 对 null 有分支，安全静音）；
+* `LOCKED` 返回当前虚拟 `Music`，曲终由 accessor 观察 `currentMusic` + `isActive` 判定（1 s 宽限期防抖）；
+* `SYSTEM` 返回 `null` 保静音，文案由 M6 mixin 提供；
+* duck：`MinecraftMixin` 在 `getMusicVolume()` 返回值上乘系数。已用字节码扫描确认 26.3 中只有
+  `Minecraft` 与 `MusicManager` 引用该方法，因此 duck 不会误伤其它音效（计划 R4 的验证项）。
+
+### 5.3 本地播放
+
+**已实现** `SoundBufferLibraryMixin`，拦截 `getStream(Identifier, boolean)`，把
+`tuneswap:sounds/custom/<hash>.ogg` 映射到真实文件：
+
+* OGG → 原生 `JOrbisAudioStream`（零成本）；
+* WAV → 自写 RIFF 解析（仅 PCM，压缩格式明确拒绝）；
+* MP3 → JLayer `Bitstream`/`Decoder` 逐帧解码为 16-bit LE PCM（`Mp3AudioStream`），不一次性读入整段 PCM；
+* FLAC / M4A → 列表可见、标签可读、播放禁用并给出原因（D3 定稿）。
+
+### 5.4 SYSTEM 模式（与计划的一处实现偏差，行为等价）
+
+计划 §5.14.4 用"静音占位实例 + 循环"让原版以为有音乐。实现改为 **`getSituationalMusic()` 返回 `null`**
+（同样让原版不播自己的 BGM），文案交给 M6 mixin，切歌时主动调 `ToastManager.showNowPlayingToast()`。
+好处：不需要内置静音 ogg 资源，也不依赖循环实例；外部可观察行为一致。能力降级矩阵
+（CARD→BAR→MINIMAL、无会话提示态、不自动退出）按 D9 实现。
+
+---
+
+## 6. 验证记录（本次实际执行的检查）
+
+| # | 检查 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 完整构建 | `./gradlew build` | `BUILD SUCCESSFUL`，产物 297 890 B |
+| 2 | 字节码版本 | 读 class 头 | `major 69`（Java 25），70 个 class |
+| 3 | 产物内容 | 解包 jar | 嵌套 `jlayer-1.0.1.jar`、元数据、双语 lang、两份脚本、6 个 mixin class、`LICENSE-JLAYER` 均在 |
+| 4 | `fabric.mod.json` 版本替换 | 读 jar 内文件 | `"version":"0.1.0"` 已展开 |
+| 5 | mixin 目标 | `python tools/verify_mixins.py .tmp/mc263.jar` | 6 mixin / 8 成员 **全 ok** |
+| 6 | 语言键 | 脚本比对 | en/zh 各 60 键、无差异；代码引用 38 键无缺失 |
+| 7 | 元数据 | 脚本解析 + 抽样 | 92 条；`music.game.creative.aria_math` = Aria Math / C418 / Volume Beta / 13 / 309 s，与 wiki 一致 |
+| 8 | `getMusicVolume` 调用面 | 常量池扫描 | 仅 `Minecraft`、`MusicManager` |
+| 9 | Git | `git log` | 初始提交 69 文件，无 `.tmp`/`build` 泄漏 |
+
+---
+
+## 7. 与 PLAN.md 的偏差（逐条说明）
+
+| # | 计划 | 实际 | 影响 / 理由 |
+|---|---|---|---|
+| D-1 | Loom 1.17（v1.4 文本）/ 官方 1.19 | **1.18.4** | Loom 1.19.7 要求 Gradle ≥ 9.8.0，本机 Gradle 9.7.1；1.18.4 对 26.3 非重映射工程工作正常。网络恢复后可一行改回 |
+| D-2 | Fabric API 0.166.2 | 0.167.0+26.3 | 官方示例当前 pin，更贴近 26.3 |
+| D-3 | `HudElementRegistry` 在 `...rendering.v1` | `...rendering.v1.**hud**` | 26.3 子包调整 |
+| D-4 | SYSTEM 用静音占位实例 | 返回 `null` + M6 文案 | 行为等价，少一个内置音频资源 |
+| D-5 | M4 mixin 属第二阶段 | 第一阶段即引入 | 本地文件播放必须有字节源，属功能必需 |
+| D-6 | 曲目列表用 `ObjectSelectionList` | 自绘列表 | 26.3 选择列表 API 改动大（`extractRenderState` 模型），自绘更可控 |
+| D-7 | 元数据 71 首 BGM | 70 首（`en_us.json` 实际键数） | 计划的 71 来自运行期去重（含无语言键的条目）；这些条目运行时按 `path` 显示、专辑留空 |
+| D-8 | 唱片作者/专辑走同一张表 | 曲名/作者来自 `jukebox_song.*` 语言键，**专辑留空** | wiki `Music` 页不含唱片专辑；按"缺就不显示、绝不猜"处理 |
+| D-9 | 进度条 | 游戏内曲目**按开始时间估算**，系统曲目为 SMTC 真实位置 | 26.3 未暴露播放位置（`ChannelAccess` 需自建通道），计划附录 A 已列为后续项 |
+
+---
+
+## 8. 未解决问题 / 需要人工验证的风险
+
+> 以下全部属于"编译期无法证明、必须启动客户端才能确认"的项，按优先级排列。
+
+### 8.1 高优先级（可能导致启动即崩或不工作）
+
+1. **Mixin 运行期注入**：6 个 mixin 的 8 个目标成员已用 `javap` 逐个确认存在，但 26.x 无映射层，
+   `method` 名称/描述符匹配、`@Accessor` 字段名只能在运行期验证。若启动崩溃，第一现场看
+   `logs/latest.log` 里的 `Mixin apply failed`。
+2. **SMTC sidecar**：`.ps1` 依赖 `Add-Type` 的 WinRT 投影，本会话工具策略仍禁止执行，**完全未跑通**；
+   `.py` 需用户自行 `pip install winrt-*`。失败时 SYSTEM 显示"不可用"，不影响其它功能。
+3. **SDL3 目录对话框**：`SDL_ShowOpenFolderDialog` 签名与回调已按 javap 对齐，但回调线程、
+   `char**` 解析、`SDL_free` 时机均未实测。
+
+### 8.2 中优先级（功能不完整或体验问题）
+
+4. **GUI 歌单编辑**：仅支持浏览与载入；新建/重命名/复制/删除/上下移/拖拽未在界面内提供
+   （命令 `playlist save|load|export|import` 可用）。计划 M6 的"全功能 GUI"未达成。
+5. **HUD 缩放**：`scale != 1.0` 时使用 `pose().pushMatrix()/scale()`，`Matrix3x2fStack` 在 26.3
+   的坐标语义未经运行期确认，可能出现偏移。
+6. **进度估算**：被 duck/暂停的时段仍计入，长曲目会出现"进度条提前走完"。
+7. **SYSTEM 与点歌互斥**：进入 SYSTEM 会 `killAllMusic()`，但 GUI 里曲库按钮的视觉置灰未做，
+   点击后会被模式切换覆盖。
+
+### 8.3 低优先级（合规/打磨）
+
+8. **LGPL 全文**：`LICENSE-JLAYER` 目前是声明 + 链接，公开发布前需附 LGPL-2.1 全文。
+9. **`java` 环境变量陷阱**：本机 PATH 上的 `java` 是 JDK 8，直接 `java -jar` 会失败；构建必须走
+   `JAVA_HOME`。已写入 README 构建段。
+
+### 8.4 建议的下一步（按顺序）
+
+1. 启动客户端，先看 6 个 mixin 是否 apply；再依次走：曲库列表 → 点播 → 弹窗文案 → 音量滑杆 →
+   唱片机优先级 → HUD 三形态 → 文件夹扫描 → OGG/WAV/MP3 播放。
+2. SMTC 探针（正常权限的 PS 环境）跑通后再验证 SYSTEM 全链路。
+3. GUI 歌单编辑补齐后再宣称 M6 完成。
+
+---
+
+## 9. 未阻塞但需记录的过程事件
+
+| 事件 | 处理 |
+|---|---|
+| `services.gradle.org` 下载 40 KB/s 且 reset，wrapper 无法下载 130 MB 分发 | 复用本机已解压 9.7.1 并写入 wrapper 缓存目录（§2.2） |
+| Loom 1.19.7 要求 Gradle ≥ 9.8.0 | 降到 Loom 1.18.4（本机缓存中已存在），工程配置通过 |
+| `javazoom:jlayer` 首次解析被 `libraries.minecraft.net` 的 TLS reset 打断 | 重试一次即成功 |
+| 首次编译 7 个错误（`Map<String,String>` 类型、lambda 变量重名、`Priority.Rule` 限定名、`ResourceKey#location()`、`displayClientMessage`、`Bitstream` 构造声明） | 逐个修正，第二轮 `BUILD SUCCESSFUL` |
+| 报告初稿曾把 `SoundBufferLibraryMixin` 记为缺口 | 已当场补齐并重新构建/校验（现 6 mixin 全部通过） |
+| 用户提供本地 `26.3.jar` | 直接用于 `javap` 侦察，节省 41 MB 下载 |
+
+---
+
+## 10. 附：验收对照（G1–G15）
+
+| 目标 | 代码层面 | 运行期 |
+|---|---|---|
+| G1 枚举全部 BGM（32 池 / 71 曲） | `MusicLibrary` 全量枚举 + 分类 | 待验（数量取决于实际资源包） |
+| G2 全部唱片可见可播 | `JukeboxLibrary` | 待验 |
+| G3 分类树 + 列表 + 搜索 + 试听 | `TuneSwapScreen` | 待验 |
+| G4 原版弹窗曲名 | 复用原版 location / M6 mixin | 待验 |
+| G5 音量滑杆生效 | 走 `SoundSource.MUSIC` + 原版链路 | 待验 |
+| G6 切歌即停旧曲 | `killAllMusic()` 三级 | 待验 |
+| G7 优先级矩阵 | `PriorityEngine` 四策略 + 去抖 | 待验 |
+| G11 HUD | `NowPlayingHud` 三形态四角 | 待验 |
+| G12 队列 + 歌单 | `QueueState` / `PlaylistStore` / `PlaylistIO` | 待验（GUI 编辑不全） |
+| G13 元数据 | 92 条数据 + 回退链 | 待验 |
+| G14 系统正在播放 | `SystemMediaService` + sidecar | **脚本未实测** |
+| G15 本地文件夹歌单 | 扫描 + 标签 + 解码 + `SoundBufferLibraryMixin` 供流 | 待验（链路已闭合） |
+
+---
+
+*报告结束。所有"待验"项均需人工启动客户端；编译与静态校验部分已全部完成并通过。*

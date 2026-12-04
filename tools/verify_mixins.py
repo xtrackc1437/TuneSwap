@@ -22,6 +22,8 @@ CHECKS = [
     ("MinecraftMixin", "net.minecraft.client.Minecraft", ["getSituationalMusic()", "getMusicVolume()"]),
     ("SoundManagerMixin", "net.minecraft.client.sounds.SoundManager", ["getSoundEvent(net.minecraft.resources.Identifier)"]),
     ("MusicManagerMixin", "net.minecraft.client.sounds.MusicManager", ["getCurrentMusicTranslationKey()"]),
+    ("SoundBufferLibraryMixin", "net.minecraft.client.sounds.SoundBufferLibrary",
+     ["getStream(net.minecraft.resources.Identifier, boolean)"]),
     ("MusicManagerAccessor", "net.minecraft.client.sounds.MusicManager", ["currentMusic", "nextSongDelay"]),
     ("WeighedSoundEventsAccessor", "net.minecraft.client.sounds.WeighedSoundEvents", ["list"]),
 ]

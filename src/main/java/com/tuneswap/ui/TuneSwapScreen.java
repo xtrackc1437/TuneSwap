@@ -59,6 +59,8 @@ public final class TuneSwapScreen extends Screen {
 	private int scroll;
 	private int selectedRow = -1;
 	private String selectedPlaylist;
+	/** Cheap fingerprint of the local scan, so the list refreshes when the worker finishes. */
+	private int localRowsSignature = -1;
 
 	private EditBox searchBox;
 	private final List<Row> rows = new ArrayList<>();
@@ -635,8 +637,13 @@ public final class TuneSwapScreen extends Screen {
 		if (view == View.QUEUE) {
 			rebuildRows();
 		} else if (view == View.LIBRARY && "local".equals(selectedCategory)) {
-			// the scan finishes on a worker thread, so the list has to be refreshed by itself
-			rebuildRows();
+			// The scan finishes on a worker thread; only rebuild when its result actually changes,
+			// otherwise this would allocate the whole row list 20 times a second.
+			int signature = TuneSwapClient.LOCAL.tracks().size() * 31 + (TuneSwapClient.LOCAL.isScanning() ? 1 : 0);
+			if (signature != localRowsSignature) {
+				localRowsSignature = signature;
+				rebuildRows();
+			}
 		}
 	}
 }

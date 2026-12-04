@@ -1,0 +1,90 @@
+# TuneSwap
+
+Pick **exactly** which Minecraft background track plays — as a background track, so the vanilla
+volume slider, fade in/out, the music frequency option and the now-playing toast all keep working.
+
+* Minecraft Java Edition **26.3** / **Fabric** / **client only** (server needs nothing)
+* No blocks, items, recipes or sound assets are added
+
+## Features (phase 1)
+
+| Area | What you get |
+|---|---|
+| Library | every `music.*` pool enumerated at runtime (resource packs and mods included), grouped by overworld / biome / nether / end / underwater / creative / menu |
+| Discs | all `jukebox_song` entries, playable as background music |
+| Playback | `AUTO` (vanilla), `LOCKED` (you choose), `SYSTEM` (mirror the OS media session), `OFF` |
+| Queue | cursor, repeat off/all/one, seeded shuffle, persisted between launches |
+| Playlists | create, load, delete, M3U8 import/export |
+| Priority | jukebox / note block can `IGNORE`, `PAUSE`, `DUCK` or `STOP` the background music |
+| HUD | floating now-playing window, three styles, four corners, fade on track change, hides with F1 |
+| Local folders | scan a folder, play OGG / WAV / MP3, ID3 / Vorbis tags, filename fallback, FLAC & M4A visible but greyed out |
+| System now playing | Windows SMTC via a sidecar script: title / artist / album / cover / progress, degrading gracefully when the app provides less |
+
+## Keys and commands
+
+| Input | Action |
+|---|---|
+| `K` | open the TuneSwap screen |
+| `H` | toggle the HUD |
+
+```
+/tuneswap                     open the screen
+/tuneswap play <track|id>     play one specific track
+/tuneswap next | prev | stop  queue control
+/tuneswap list [category]     dump the library into chat
+/tuneswap auto | lock | off   switch playback mode
+/tuneswap system [on|off]     mirror the system media session
+/tuneswap priority disc|noteblock ignore|pause|duck|stop [0-100]
+/tuneswap local [folder]      scan a folder (or open the picker)
+/tuneswap playlist save|load|export|import ...
+/tuneswap reload              rebuild the library (after a resource pack change)
+/tuneswap status              current state dump
+```
+
+`/ts` is an alias.
+
+## Configuration
+
+`config/tuneswap/tuneswap.json` is created on first launch and mirrors the defaults in
+`PLAN.md` §5.13. Every GUI toggle writes back to it.
+
+Playlists live in `config/tuneswap/playlists/<id>.json` (atomic writes, `.bak` rollback);
+the queue snapshot is `config/tuneswap/queue.json`.
+
+### System now playing (Windows)
+
+The mod starts a small sidecar process that reads the SMTC session and speaks NDJSON:
+
+* default backend: `powershell` with `config/tuneswap/bin/smtc-bridge.ps1`;
+* `"backend": "python"` uses `smtc-bridge.py` (needs `pip install winrt-Windows.Media.Control`);
+* `"backend": "external"` runs any program of your choice that follows the same protocol.
+
+If `Add-Type` is blocked by policy the feature reports itself as unavailable and nothing else
+breaks. Set `"system": { "enabled": false }` to never start the sidecar.
+
+## Building
+
+```bash
+export JAVA_HOME=/path/to/jdk-25
+./gradlew build      # jar in build/libs/tuneswap-<version>.jar
+```
+
+The first run downloads Gradle 9.8.2 plus the Loom/Minecraft dependencies.
+
+## Supported audio formats
+
+| Format | Status |
+|---|---|
+| OGG (Vorbis) | native |
+| WAV (PCM) | native |
+| MP3 | JLayer (LGPL-2.1, bundled as a separate nested jar) |
+| FLAC / M4A / AAC | listed with tags, playback disabled with an explicit message |
+
+## License and disclaimer
+
+MIT for the mod itself. Bundled JLayer is LGPL-2.1 (`LICENSE-JLAYER` is shipped inside the jar, the
+jar-in-jar layout keeps it replaceable).
+
+TuneSwap ships **no** audio and **no** album artwork. Local playback reads files you already own; the
+network provider hook (phase 2) is empty by default and any endpoint you configure is your own
+responsibility.

@@ -1,0 +1,657 @@
+{
+	"schema": 1,
+	"source": "https://minecraft.wiki/w/Music",
+	"verified_at": "2026-12",
+	"coverage": {
+		"entries": 92,
+		"with_album": 66,
+		"with_duration": 70,
+		"missing": 22
+	},
+	"tracks": {
+		"jukebox_song.minecraft.11": {
+			"title": "11",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.13": {
+			"title": "13",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.5": {
+			"title": "5",
+			"artist": "Samuel Åberg",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.blocks": {
+			"title": "blocks",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.bounce": {
+			"title": "Bounce",
+			"artist": "fingerspit",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.cat": {
+			"title": "cat",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.chirp": {
+			"title": "chirp",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.creator": {
+			"title": "Creator",
+			"artist": "Lena Raine",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.creator_music_box": {
+			"title": "Creator (Music Box)",
+			"artist": "Lena Raine",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.far": {
+			"title": "far",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.lava_chicken": {
+			"title": "Lava Chicken",
+			"artist": "Hyper Potions",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.mall": {
+			"title": "mall",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.mellohi": {
+			"title": "mellohi",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.otherside": {
+			"title": "otherside",
+			"artist": "Lena Raine",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.pigstep": {
+			"title": "Pigstep",
+			"artist": "Lena Raine",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.precipice": {
+			"title": "Precipice",
+			"artist": "Aaron Cherof",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.relic": {
+			"title": "Relic",
+			"artist": "Aaron Cherof",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.stal": {
+			"title": "stal",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.strad": {
+			"title": "strad",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.tears": {
+			"title": "Tears",
+			"artist": "Amos Roddy",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.wait": {
+			"title": "wait",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"jukebox_song.minecraft.ward": {
+			"title": "ward",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": null
+		},
+		"music.game.a_familiar_room": {
+			"title": "A Familiar Room",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Trails & Tales (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 241
+		},
+		"music.game.an_ordinary_day": {
+			"title": "An Ordinary Day",
+			"artist": "Kumi Tanioka",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 10,
+			"duration_sec": 331
+		},
+		"music.game.ancestry": {
+			"title": "Ancestry",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 343
+		},
+		"music.game.below_and_above": {
+			"title": "Below and Above",
+			"artist": "Amos Roddy",
+			"album": "Minecraft: Chase the Skies (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 212
+		},
+		"music.game.broken_clocks": {
+			"title": "Broken Clocks",
+			"artist": "Amos Roddy",
+			"album": "Minecraft: Chase the Skies (Original Game Soundtrack)",
+			"album_track_no": 4,
+			"duration_sec": 213
+		},
+		"music.game.bromeliad": {
+			"title": "Bromeliad",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Trails & Tales (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 312
+		},
+		"music.game.clark": {
+			"title": "Clark",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 14,
+			"duration_sec": 191
+		},
+		"music.game.comforting_memories": {
+			"title": "Comforting Memories",
+			"artist": "Kumi Tanioka",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 9,
+			"duration_sec": 275
+		},
+		"music.game.creative.aria_math": {
+			"title": "Aria Math",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 13,
+			"duration_sec": 309
+		},
+		"music.game.creative.biome_fest": {
+			"title": "Biome Fest",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 8,
+			"duration_sec": 377
+		},
+		"music.game.creative.blind_spots": {
+			"title": "Blind Spots",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 4,
+			"duration_sec": 331
+		},
+		"music.game.creative.dreiton": {
+			"title": "Dreiton",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 18,
+			"duration_sec": 496
+		},
+		"music.game.creative.haunt_muskie": {
+			"title": "Haunt Muskie",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 10,
+			"duration_sec": 360
+		},
+		"music.game.creative.taswell": {
+			"title": "Taswell",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 16,
+			"duration_sec": 514
+		},
+		"music.game.crescent_dunes": {
+			"title": "Crescent Dunes",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Trails & Tales (Original Game Soundtrack)",
+			"album_track_no": 4,
+			"duration_sec": 248
+		},
+		"music.game.danny": {
+			"title": "Danny",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 21,
+			"duration_sec": 254
+		},
+		"music.game.deeper": {
+			"title": "Deeper",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 7,
+			"duration_sec": 303
+		},
+		"music.game.dry_hands": {
+			"title": "Dry Hands",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 12,
+			"duration_sec": 68
+		},
+		"music.game.ebb": {
+			"title": "Ebb",
+			"artist": "fingerspit",
+			"album": "Minecraft: Chaos Cubed (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 306
+		},
+		"music.game.echo_in_the_wind": {
+			"title": "Echo in the Wind",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Trails & Tales (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 296
+		},
+		"music.game.eld_unknown": {
+			"title": "Eld Unknown",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 8,
+			"duration_sec": 296
+		},
+		"music.game.end.alpha": {
+			"title": "Alpha",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 2,
+			"duration_sec": 602
+		},
+		"music.game.end.boss": {
+			"title": "Boss",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": 346
+		},
+		"music.game.end.the_end": {
+			"title": "The End",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 19,
+			"duration_sec": 903
+		},
+		"music.game.endless": {
+			"title": "Endless",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 9,
+			"duration_sec": 402
+		},
+		"music.game.featherfall": {
+			"title": "Featherfall",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 345
+		},
+		"music.game.fireflies": {
+			"title": "Fireflies",
+			"artist": "Amos Roddy",
+			"album": "Minecraft: Chase the Skies (Original Game Soundtrack)",
+			"album_track_no": 5,
+			"duration_sec": 155
+		},
+		"music.game.floating_dream": {
+			"title": "Floating Dream",
+			"artist": "Kumi Tanioka",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 8,
+			"duration_sec": 206
+		},
+		"music.game.haggstrom": {
+			"title": "Haggstrom",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 7,
+			"duration_sec": 204
+		},
+		"music.game.home": {
+			"title": "Home",
+			"artist": "fingerspit",
+			"album": "Minecraft: Chaos Cubed (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 380
+		},
+		"music.game.infinite_amethyst": {
+			"title": "Infinite Amethyst",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 5,
+			"duration_sec": 271
+		},
+		"music.game.key": {
+			"title": "Key",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 1,
+			"duration_sec": 65
+		},
+		"music.game.komorebi": {
+			"title": "komorebi",
+			"artist": "Kumi Tanioka",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 4,
+			"duration_sec": 288
+		},
+		"music.game.left_to_bloom": {
+			"title": "Left to Bloom",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 342
+		},
+		"music.game.lilypad": {
+			"title": "Lilypad",
+			"artist": "Amos Roddy",
+			"album": "Minecraft: Chase the Skies (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 235
+		},
+		"music.game.living_mice": {
+			"title": "Living Mice",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 5,
+			"duration_sec": 177
+		},
+		"music.game.memories": {
+			"title": "Memories",
+			"artist": "fingerspit",
+			"album": "Minecraft: Chaos Cubed (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 245
+		},
+		"music.game.mice_on_venus": {
+			"title": "Mice on Venus",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 11,
+			"duration_sec": 281
+		},
+		"music.game.minecraft": {
+			"title": "Minecraft",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 8,
+			"duration_sec": 254
+		},
+		"music.game.nether.ballad_of_the_cats": {
+			"title": "Ballad of the Cats",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 15,
+			"duration_sec": 274
+		},
+		"music.game.nether.concrete_halls": {
+			"title": "Concrete Halls",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 7,
+			"duration_sec": 253
+		},
+		"music.game.nether.crimson_forest.chrysopoeia": {
+			"title": "Chrysopoeia",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Nether Update (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 243
+		},
+		"music.game.nether.dead_voxel": {
+			"title": "Dead Voxel",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 3,
+			"duration_sec": 295
+		},
+		"music.game.nether.nether_wastes.rubedo": {
+			"title": "Rubedo",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Nether Update (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 312
+		},
+		"music.game.nether.soulsand_valley.so_below": {
+			"title": "So Below",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Nether Update (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 319
+		},
+		"music.game.nether.warmth": {
+			"title": "Warmth",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 11,
+			"duration_sec": 238
+		},
+		"music.game.nightly": {
+			"title": "Nightly",
+			"artist": "fingerspit",
+			"album": "Minecraft: Chaos Cubed (Original Game Soundtrack)",
+			"album_track_no": 5,
+			"duration_sec": 302
+		},
+		"music.game.one_more_day": {
+			"title": "One More Day",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 6,
+			"duration_sec": 278
+		},
+		"music.game.os_piano": {
+			"title": "O's Piano",
+			"artist": "Amos Roddy",
+			"album": "Minecraft: Chase the Skies (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 275
+		},
+		"music.game.oxygene": {
+			"title": "Oxygène",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 9,
+			"duration_sec": 65
+		},
+		"music.game.pokopoko": {
+			"title": "pokopoko",
+			"artist": "Kumi Tanioka",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 5,
+			"duration_sec": 304
+		},
+		"music.game.puzzlebox": {
+			"title": "Puzzlebox",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 299
+		},
+		"music.game.shores": {
+			"title": "Shores",
+			"artist": "fingerspit",
+			"album": "Minecraft: Chaos Cubed (Original Game Soundtrack)",
+			"album_track_no": 4,
+			"duration_sec": 320
+		},
+		"music.game.stand_tall": {
+			"title": "Stand Tall",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 308
+		},
+		"music.game.subwoofer_lullaby": {
+			"title": "Subwoofer Lullaby",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 3,
+			"duration_sec": 208
+		},
+		"music.game.swamp.aerie": {
+			"title": "Aerie",
+			"artist": "Lena Raine",
+			"album": "Minecraft: The Wild Update (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 296
+		},
+		"music.game.swamp.firebugs": {
+			"title": "Firebugs",
+			"artist": "Lena Raine",
+			"album": "Minecraft: The Wild Update (Original Game Soundtrack)",
+			"album_track_no": 1,
+			"duration_sec": 312
+		},
+		"music.game.swamp.labyrinthine": {
+			"title": "Labyrinthine",
+			"artist": "Lena Raine",
+			"album": "Minecraft: The Wild Update (Original Game Soundtrack)",
+			"album_track_no": 3,
+			"duration_sec": 324
+		},
+		"music.game.sweden": {
+			"title": "Sweden",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 18,
+			"duration_sec": 215
+		},
+		"music.game.watcher": {
+			"title": "Watcher",
+			"artist": "Aaron Cherof",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 2,
+			"duration_sec": 332
+		},
+		"music.game.water.axolotl": {
+			"title": "Axolotl",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": 303
+		},
+		"music.game.water.dragon_fish": {
+			"title": "Dragon Fish",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": 373
+		},
+		"music.game.water.shuniji": {
+			"title": "Shuniji",
+			"artist": "C418",
+			"album": null,
+			"album_track_no": null,
+			"duration_sec": 244
+		},
+		"music.game.wending": {
+			"title": "Wending",
+			"artist": "Lena Raine",
+			"album": "Minecraft: Caves & Cliffs (Original Game Soundtrack)",
+			"album_track_no": 4,
+			"duration_sec": 314
+		},
+		"music.game.wet_hands": {
+			"title": "Wet Hands",
+			"artist": "C418",
+			"album": "Minecraft - Volume Alpha",
+			"album_track_no": 13,
+			"duration_sec": 90
+		},
+		"music.game.yakusoku": {
+			"title": "yakusoku",
+			"artist": "Kumi Tanioka",
+			"album": "Minecraft: Tricky Trials (Original Game Soundtrack)",
+			"album_track_no": 6,
+			"duration_sec": 271
+		},
+		"music.menu.beginning_2": {
+			"title": "Beginning 2",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 17,
+			"duration_sec": 175
+		},
+		"music.menu.floating_trees": {
+			"title": "Floating Trees",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 12,
+			"duration_sec": 244
+		},
+		"music.menu.moog_city_2": {
+			"title": "Moog City 2",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 6,
+			"duration_sec": 179
+		},
+		"music.menu.mutation": {
+			"title": "Mutation",
+			"artist": "C418",
+			"album": "Minecraft - Volume Beta",
+			"album_track_no": 9,
+			"duration_sec": 184
+		}
+	}
+}

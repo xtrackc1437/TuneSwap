@@ -1,0 +1,27 @@
+# Gradle / build output
+.gradle/
+build/
+out/
+run/
+logs/
+
+# Local scratch (client jar copies, probes, downloaded toolchains)
+.tmp/
+.tools/
+api/
+build-log*.txt
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.eclipse/
+bin/
+*.class
+
+# OS
+Thumbs.db
+.DS_Store
+
+# WorkBuddy workspace metadata
+.workbuddy/

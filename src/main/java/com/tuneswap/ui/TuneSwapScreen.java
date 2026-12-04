@@ -1,0 +1,525 @@
+package com.tuneswap.ui;
+
+import com.tuneswap.TuneSwap;
+import com.tuneswap.TuneSwapClient;
+import com.tuneswap.audio.NowPlaying;
+import com.tuneswap.audio.PlaybackController;
+import com.tuneswap.audio.TrackKey;
+import com.tuneswap.config.TuneSwapConfig;
+import com.tuneswap.library.JukeboxLibrary;
+import com.tuneswap.library.LibraryTrack;
+import com.tuneswap.library.MusicLibrary;
+import com.tuneswap.library.TrackCategory;
+import com.tuneswap.local.LocalTrack;
+import com.tuneswap.metadata.TrackMeta;
+import com.tuneswap.playlist.Playlist;
+import com.tuneswap.priority.PriorityMode;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Main screen: category tree on the left, track list on the right, playback controls at the bottom
+ * (PLAN §5.11 - rebuilt for the 26.3 {@code GuiGraphicsExtractor} API).
+ */
+public final class TuneSwapScreen extends Screen {
+	private enum View {
+		LIBRARY, QUEUE, PLAYLISTS
+	}
+
+	private record Row(TrackKey key, String title, String artist, String album, String duration, boolean playable,
+			String note) {
+	}
+
+	private static final int LEFT_WIDTH = 118;
+	private static final int ROW_HEIGHT = 14;
+	private static final int HEADER_HEIGHT = 32;
+	private static final int FOOTER_HEIGHT = 56;
+
+	private View view = View.LIBRARY;
+	private String selectedCategory = MusicLibrary.CATEGORY_ALL;
+	private String search = "";
+	private int scroll;
+	private int selectedRow = -1;
+	private String selectedPlaylist;
+
+	private EditBox searchBox;
+	private final List<Row> rows = new ArrayList<>();
+
+	public TuneSwapScreen() {
+		super(Component.translatable("tuneswap.screen.title"));
+	}
+
+	@Override
+	protected void init() {
+		// tabs
+		int tabWidth = 70;
+		int tabX = LEFT_WIDTH + 8;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.tab.library"), b -> switchView(View.LIBRARY))
+				.bounds(tabX, 8, tabWidth, 18).build());
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.tab.queue"), b -> switchView(View.QUEUE))
+				.bounds(tabX + tabWidth + 4, 8, tabWidth, 18).build());
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.tab.playlists"), b -> switchView(View.PLAYLISTS))
+				.bounds(tabX + (tabWidth + 4) * 2, 8, tabWidth, 18).build());
+
+		int searchWidth = Math.max(60, this.width - (tabX + (tabWidth + 4) * 3) - 18);
+		searchBox = new EditBox(this.font, tabX + (tabWidth + 4) * 3, 8, searchWidth, 18,
+				Component.translatable("tuneswap.search.hint"));
+		searchBox.setHint(Component.translatable("tuneswap.search.hint"));
+		searchBox.setMaxLength(64);
+		searchBox.setValue(search);
+		searchBox.setResponder(value -> {
+			search = value == null ? "" : value;
+			scroll = 0;
+			selectedRow = -1;
+		});
+		addRenderableWidget(searchBox);
+
+		buildCategoryButtons();
+		buildFooter();
+		rebuildRows();
+	}
+
+	private void switchView(View newView) {
+		view = newView;
+		scroll = 0;
+		selectedRow = -1;
+		rebuildRows();
+	}
+
+	private void buildCategoryButtons() {
+		int y = HEADER_HEIGHT + 4;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.all"), b -> selectCategory(MusicLibrary.CATEGORY_ALL))
+				.bounds(6, y, LEFT_WIDTH - 12, 18).build());
+		y += 21;
+
+		for (TrackCategory category : TuneSwapClient.LIBRARY.categories()) {
+			if (category.size() == 0) {
+				continue;
+			}
+			String id = category.id();
+			addRenderableWidget(Button.builder(Component.translatable(category.translationKey()), b -> selectCategory(id))
+					.bounds(6, y, LEFT_WIDTH - 12, 18).build());
+			y += 21;
+		}
+
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.discs"), b -> selectCategory("discs"))
+				.bounds(6, y, LEFT_WIDTH - 12, 18).build());
+		y += 21;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.local"), b -> selectCategory("local"))
+				.bounds(6, y, LEFT_WIDTH - 12, 18).build());
+		y += 21;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.local_pick"), b -> {
+			TuneSwapClient.LOCAL.pickAndLoad();
+		}).bounds(6, y, LEFT_WIDTH - 12, 18).build());
+		y += 21;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.system"), b -> {
+			PlaybackController controller = TuneSwapClient.CONTROLLER;
+			if (controller.mode() == com.tuneswap.audio.PlaybackMode.SYSTEM) {
+				controller.setMode(com.tuneswap.audio.PlaybackMode.AUTO);
+			} else {
+				controller.setMode(com.tuneswap.audio.PlaybackMode.SYSTEM);
+			}
+			rebuildRows();
+		}).bounds(6, y, LEFT_WIDTH - 12, 18).build());
+	}
+
+	private void buildFooter() {
+		int y = this.height - FOOTER_HEIGHT + 4;
+		int buttonWidth = 58;
+		int x = LEFT_WIDTH + 8;
+
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.play"), b -> {
+			PlaybackController controller = TuneSwapClient.CONTROLLER;
+			Row row = selectedRow >= 0 && selectedRow < rows.size() ? rows.get(selectedRow) : null;
+			if (row != null && row.playable()) {
+				controller.playTrack(row.key());
+			} else if (controller.mode() != com.tuneswap.audio.PlaybackMode.LOCKED) {
+				controller.toggleLocked();
+			}
+		}).bounds(x, y, buttonWidth, 18).build());
+
+		x += buttonWidth + 4;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.stop"), b -> TuneSwapClient.CONTROLLER.stop())
+				.bounds(x, y, buttonWidth, 18).build());
+
+		x += buttonWidth + 4;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.previous"), b -> {
+			TuneSwapClient.CONTROLLER.previous();
+			rebuildRows();
+		}).bounds(x, y, buttonWidth, 18).build());
+
+		x += buttonWidth + 4;
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.next"), b -> {
+			TuneSwapClient.CONTROLLER.next();
+			rebuildRows();
+		}).bounds(x, y, buttonWidth, 18).build());
+
+		x += buttonWidth + 4;
+		addRenderableWidget(Button.builder(repeatLabel(), b -> {
+			TuneSwapClient.CONTROLLER.setRepeat(TuneSwapClient.CONTROLLER.queue().repeat().cycled());
+			b.setMessage(repeatLabel());
+		}).bounds(x, y, 74, 18).build());
+
+		x += 78;
+		addRenderableWidget(Button.builder(shuffleLabel(), b -> {
+			boolean next = !TuneSwapClient.CONTROLLER.queue().shuffle();
+			TuneSwapClient.CONTROLLER.setShuffle(next);
+			b.setMessage(shuffleLabel());
+		}).bounds(x, y, 74, 18).build());
+
+		x += 78;
+		addRenderableWidget(Button.builder(hudLabel(), b -> {
+			TuneSwapConfig config = TuneSwapClient.CONFIG;
+			config.hud.enabled = !config.hud.enabled;
+			config.save();
+			b.setMessage(hudLabel());
+		}).bounds(x, y, 74, 18).build());
+
+		int y2 = y + 22;
+		addRenderableWidget(Button.builder(discRuleLabel(), b -> {
+			TuneSwapConfig.Rule rule = TuneSwapClient.CONFIG.priority.disc;
+			rule.mode = nextPriority(rule.mode);
+			TuneSwapClient.CONFIG.save();
+			b.setMessage(discRuleLabel());
+		}).bounds(LEFT_WIDTH + 8, y2, 120, 18).build());
+
+		addRenderableWidget(Button.builder(noteRuleLabel(), b -> {
+			TuneSwapConfig.Rule rule = TuneSwapClient.CONFIG.priority.noteblock;
+			rule.mode = nextPriority(rule.mode);
+			TuneSwapClient.CONFIG.save();
+			b.setMessage(noteRuleLabel());
+		}).bounds(LEFT_WIDTH + 132, y2, 120, 18).build());
+
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.close"), b -> this.onClose())
+				.bounds(this.width - 66, y2, 58, 18).build());
+	}
+
+	private static String nextPriority(String current) {
+		PriorityMode mode = PriorityMode.byName(current, PriorityMode.IGNORE);
+		PriorityMode[] values = PriorityMode.values();
+		return values[(mode.ordinal() + 1) % values.length].name();
+	}
+
+	private Component repeatLabel() {
+		return Component.translatable("tuneswap.button.repeat." + TuneSwapClient.CONTROLLER.queue().repeat().name().toLowerCase(Locale.ROOT));
+	}
+
+	private Component shuffleLabel() {
+		return Component.translatable(TuneSwapClient.CONTROLLER.queue().shuffle() ? "tuneswap.button.shuffle.on" : "tuneswap.button.shuffle.off");
+	}
+
+	private Component hudLabel() {
+		return Component.translatable(TuneSwapClient.CONFIG.hud.enabled ? "tuneswap.button.hud.on" : "tuneswap.button.hud.off");
+	}
+
+	private Component discRuleLabel() {
+		return Component.translatable("tuneswap.button.disc_rule", TuneSwapClient.CONFIG.priority.disc.mode);
+	}
+
+	private Component noteRuleLabel() {
+		return Component.translatable("tuneswap.button.note_rule", TuneSwapClient.CONFIG.priority.noteblock.mode);
+	}
+
+	private void selectCategory(String id) {
+		selectedCategory = id;
+		scroll = 0;
+		selectedRow = -1;
+		TuneSwapClient.CONFIG.ui.last_category = id;
+		TuneSwapClient.CONFIG.save();
+		rebuildRows();
+	}
+
+	// ------------------------------------------------------------------ rows
+
+	private void rebuildRows() {
+		rows.clear();
+		switch (view) {
+			case LIBRARY -> buildLibraryRows();
+			case QUEUE -> buildQueueRows();
+			case PLAYLISTS -> buildPlaylistRows();
+		}
+	}
+
+	private void buildLibraryRows() {
+		if ("local".equals(selectedCategory)) {
+			for (LocalTrack track : TuneSwapClient.LOCAL.tracks()) {
+				if (!matches(track.displayTitle(), track.artist(), track.fileName())) {
+					continue;
+				}
+				rows.add(new Row(track.key(), track.displayTitle(), track.displayArtist(), track.displayAlbum(),
+						track.durationSec() == null ? "-" : TrackMeta.formatTime(track.durationSec()),
+						track.playable(), track.playable() ? null : "unsupported"));
+			}
+			return;
+		}
+
+		if ("discs".equals(selectedCategory)) {
+			for (JukeboxLibrary.DiscEntry disc : TuneSwapClient.JUKEBOX.entries()) {
+				TrackMeta meta = TuneSwapClient.METADATA.forDisc(disc.soundLocation(), disc.description(), disc.lengthSeconds());
+				if (!matches(meta.displayTitle(disc.songId().getPath()), meta.artist(), disc.songId().toString())) {
+					continue;
+				}
+				rows.add(new Row(disc.key(), meta.displayTitle(disc.songId().getPath()),
+						meta.artist() == null ? "-" : meta.artist(),
+						meta.album() == null ? "-" : meta.album(),
+						TrackMeta.formatTime(disc.lengthSeconds()), true, null));
+			}
+			return;
+		}
+
+		TrackCategory category = TuneSwapClient.LIBRARY.category(selectedCategory);
+		for (LibraryTrack track : category.tracks()) {
+			TrackMeta meta = TuneSwapClient.METADATA.forSound(track.soundLocation());
+			String title = meta.displayTitle(track.soundLocation().getPath());
+			if (!matches(title, meta.artist(), track.soundLocation().toString())) {
+				continue;
+			}
+			rows.add(new Row(track.key(), title, meta.artist() == null ? "-" : meta.artist(),
+					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true, null));
+		}
+	}
+
+	private void buildQueueRows() {
+		PlaybackController controller = TuneSwapClient.CONTROLLER;
+		int index = 0;
+		for (TrackKey key : controller.queue().entries()) {
+			if (!matches(key.id(), "", key.asString())) {
+				index++;
+				continue;
+			}
+			TrackMeta meta = controller.metadataFor(key);
+			String title = meta.displayTitle(controller.titleFallback(key));
+			rows.add(new Row(key, title, meta.artist() == null ? "-" : meta.artist(),
+					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true,
+					index == controller.queue().cursor() ? "playing" : null));
+			index++;
+		}
+	}
+
+	private void buildPlaylistRows() {
+		if (selectedPlaylist == null) {
+			for (Playlist playlist : TuneSwapClient.PLAYLISTS.all()) {
+				rows.add(new Row(null, playlist.name(), "", "", String.valueOf(playlist.size()), true, "playlist:" + playlist.id()));
+			}
+			return;
+		}
+		Playlist playlist = TuneSwapClient.PLAYLISTS.byId(selectedPlaylist);
+		if (playlist == null) {
+			selectedPlaylist = null;
+			return;
+		}
+		for (TrackKey key : playlist.entries()) {
+			TrackMeta meta = TuneSwapClient.CONTROLLER.metadataFor(key);
+			String title = meta.displayTitle(TuneSwapClient.CONTROLLER.titleFallback(key));
+			if (!matches(title, meta.artist(), key.asString())) {
+				continue;
+			}
+			rows.add(new Row(key, title, meta.artist() == null ? "-" : meta.artist(),
+					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true, null));
+		}
+	}
+
+	private boolean matches(String title, String artist, String id) {
+		if (search == null || search.isBlank()) {
+			return true;
+		}
+		String needle = search.toLowerCase(Locale.ROOT);
+		return contains(title, needle) || contains(artist, needle) || contains(id, needle);
+	}
+
+	private static boolean contains(String value, String needle) {
+		return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
+	}
+
+	// ------------------------------------------------------------------ rendering
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+		this.extractBackground(graphics, mouseX, mouseY, partialTick);
+
+		int listX = LEFT_WIDTH + 4;
+		int listY = HEADER_HEIGHT + 2;
+		int listWidth = this.width - listX - 6;
+		int listHeight = this.height - FOOTER_HEIGHT - listY - 2;
+
+		graphics.fill(0, 0, LEFT_WIDTH, this.height, 0x60000000);
+		graphics.fill(listX, listY, listX + listWidth, listY + listHeight, 0x50000000);
+
+		drawList(graphics, listX, listY, listWidth, listHeight, mouseX, mouseY);
+		drawHeader(graphics, listX, listWidth);
+
+		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	}
+
+	private void drawHeader(GuiGraphicsExtractor graphics, int listX, int listWidth) {
+		String subtitle = switch (view) {
+			case LIBRARY -> Component.translatable("tuneswap.header.library", rows.size()).getString();
+			case QUEUE -> Component.translatable("tuneswap.header.queue", rows.size()).getString();
+			case PLAYLISTS -> Component.translatable("tuneswap.header.playlists", rows.size()).getString();
+		};
+		graphics.text(this.font, subtitle, listX + 4, HEADER_HEIGHT - 10, 0xFFA0A0A0);
+
+		NowPlaying info = TuneSwapClient.CONTROLLER.snapshot();
+		String now = info.hasTrack() || info.hint() != null
+				? Component.translatable("tuneswap.header.now", info.hasTrack() ? info.title() : Component.translatable(info.hint()).getString()).getString()
+				: "";
+		if (!now.isBlank()) {
+			int textWidth = this.font.width(now);
+			graphics.text(this.font, now, listX + listWidth - textWidth - 4, HEADER_HEIGHT - 10, 0xFF7FD4FF);
+		}
+	}
+
+	private void drawList(GuiGraphicsExtractor graphics, int listX, int listY, int listWidth, int listHeight, int mouseX, int mouseY) {
+		int visible = Math.max(1, listHeight / ROW_HEIGHT);
+		int maxScroll = Math.max(0, rows.size() - visible);
+		if (scroll > maxScroll) {
+			scroll = maxScroll;
+		}
+
+		int titleWidth = (int) (listWidth * 0.46F);
+		int artistX = listX + 6 + titleWidth;
+
+		for (int i = 0; i < visible; i++) {
+			int index = scroll + i;
+			if (index >= rows.size()) {
+				break;
+			}
+			Row row = rows.get(index);
+			int rowY = listY + i * ROW_HEIGHT;
+			boolean hovered = mouseX >= listX && mouseX <= listX + listWidth && mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
+			boolean selected = index == selectedRow;
+
+			if (selected) {
+				graphics.fill(listX, rowY, listX + listWidth, rowY + ROW_HEIGHT, 0x50407090);
+			} else if (hovered) {
+				graphics.fill(listX, rowY, listX + listWidth, rowY + ROW_HEIGHT, 0x30FFFFFF);
+			} else if ((i & 1) == 1) {
+				graphics.fill(listX, rowY, listX + listWidth, rowY + ROW_HEIGHT, 0x18000000);
+			}
+
+			int textY = rowY + (ROW_HEIGHT - this.font.lineHeight) / 2 + 1;
+			int titleColor = row.playable() ? 0xFFFFFFFF : 0xFF808080;
+			if ("playing".equals(row.note())) {
+				titleColor = 0xFF7FD4FF;
+			}
+			graphics.text(this.font, trim(row.title(), titleWidth - 10), listX + 6, textY, titleColor);
+
+			if (!row.artist().isBlank() && !row.artist().equals("-")) {
+				int artistWidth = (int) (listWidth * 0.26F);
+				graphics.text(this.font, trim(row.artist(), artistWidth - 6), artistX, textY, 0xFFB0B0B0);
+			}
+
+			String duration = row.duration() == null || row.duration().isBlank() ? "" : row.duration();
+			if (!duration.isEmpty()) {
+				graphics.text(this.font, duration, listX + listWidth - this.font.width(duration) - 6, textY, 0xFF909090);
+			}
+		}
+
+		if (rows.isEmpty()) {
+			graphics.text(this.font, Component.translatable("tuneswap.list.empty"), listX + 8, listY + 8, 0xFF909090);
+		}
+	}
+
+	private String trim(String text, int maxWidth) {
+		if (text == null) {
+			return "";
+		}
+		if (this.font.width(text) <= maxWidth) {
+			return text;
+		}
+		StringBuilder builder = new StringBuilder();
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (this.font.width(builder.toString() + c) + 6 > maxWidth) {
+				break;
+			}
+			builder.append(c);
+		}
+		return builder + "..";
+	}
+
+	// ------------------------------------------------------------------ input
+
+	@Override
+	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		if (super.mouseClicked(event, doubleClick)) {
+			return true;
+		}
+		if (event.button() != 0) {
+			return false;
+		}
+
+		int listX = LEFT_WIDTH + 4;
+		int listY = HEADER_HEIGHT + 2;
+		int listWidth = this.width - listX - 6;
+		int listHeight = this.height - FOOTER_HEIGHT - listY - 2;
+
+		if (event.x() < listX || event.x() > listX + listWidth || event.y() < listY || event.y() > listY + listHeight) {
+			return false;
+		}
+
+		int index = scroll + (int) ((event.y() - listY) / ROW_HEIGHT);
+		if (index < 0 || index >= rows.size()) {
+			return false;
+		}
+		selectedRow = index;
+		Row row = rows.get(index);
+
+		if (view == View.PLAYLISTS && selectedPlaylist == null) {
+			if (row.note() != null && row.note().startsWith("playlist:")) {
+				selectedPlaylist = row.note().substring("playlist:".length());
+				rebuildRows();
+			}
+			return true;
+		}
+
+		if (row.playable() && row.key() != null) {
+			TuneSwapClient.CONTROLLER.playTrack(row.key());
+			rebuildRows();
+			return true;
+		}
+		if (!row.playable() && row.note() != null) {
+			if (this.minecraft != null && this.minecraft.player != null) {
+				this.minecraft.player.sendOverlayMessage(Component.translatable("tuneswap.local.unsupported.hint"));
+			}
+			return true;
+		}
+		return true;
+	}
+
+	@Override
+	public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
+		int listHeight = this.height - FOOTER_HEIGHT - HEADER_HEIGHT - 4;
+		int visible = Math.max(1, listHeight / ROW_HEIGHT);
+		int maxScroll = Math.max(0, rows.size() - visible);
+		if (vertical > 0) {
+			scroll = Math.max(0, scroll - 1);
+		} else if (vertical < 0) {
+			scroll = Math.min(maxScroll, scroll + 1);
+		}
+		return true;
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+		// keep the queue view in sync while the track changes
+		if (view == View.QUEUE) {
+			rebuildRows();
+		}
+	}
+}

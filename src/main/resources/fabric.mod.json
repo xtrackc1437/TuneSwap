@@ -1,0 +1,30 @@
+{
+	"schemaVersion": 1,
+	"id": "tuneswap",
+	"version": "${version}",
+	"name": "TuneSwap",
+	"description": "Pick exactly which Minecraft background track plays. Client side only.",
+	"authors": [
+		"TuneSwap contributors"
+	],
+	"contact": {},
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.tuneswap.TuneSwapClient"
+		]
+	},
+	"mixins": [
+		{
+			"config": "tuneswap.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

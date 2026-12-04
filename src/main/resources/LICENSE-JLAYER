@@ -1,0 +1,16 @@
+TuneSwap bundles the JLayer MP3 decoder (javazoom:jlayer:1.0.1) as a separate nested jar
+(META-INF/jars/jlayer-1.0.1.jar) so that it stays a replaceable library, as required by the
+GNU Lesser General Public License.
+
+JLayer
+  Author: JavaZOOM (javazoom.net)
+  License: GNU Lesser General Public License, version 2.1
+  Upstream: https://www.javazoom.net/javalayer/javalayer.html
+  Source:   https://sourceforge.net/projects/javalayer/
+
+JLayer is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for details:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+The full text of the LGPL-2.1 must be shipped alongside this notice in a public release build.
+TuneSwap's own code is licensed under the MIT license (see LICENSE).

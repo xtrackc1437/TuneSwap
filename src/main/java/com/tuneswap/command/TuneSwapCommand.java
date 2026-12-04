@@ -1,0 +1,326 @@
+package com.tuneswap.command;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.tuneswap.TuneSwap;
+import com.tuneswap.TuneSwapClient;
+import com.tuneswap.audio.PlaybackController;
+import com.tuneswap.audio.PlaybackMode;
+import com.tuneswap.audio.TrackKey;
+import com.tuneswap.config.TuneSwapConfig;
+import com.tuneswap.library.LibraryTrack;
+import com.tuneswap.library.TrackCategory;
+import com.tuneswap.playlist.QueueState;
+import com.tuneswap.priority.PriorityMode;
+import com.tuneswap.ui.TuneSwapScreen;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.Component;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Client side {@code /tuneswap} command (alias {@code /ts}).
+ */
+public final class TuneSwapCommand {
+	private TuneSwapCommand() {
+	}
+
+	public static void register() {
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> {
+			dispatcher.register(build("tuneswap"));
+			dispatcher.register(build("ts"));
+		});
+	}
+
+	private static LiteralArgumentBuilder<FabricClientCommandSource> build(String name) {
+		return ClientCommands.literal(name)
+				.executes(context -> {
+					var minecraft = context.getSource().getClient();
+					minecraft.execute(() -> minecraft.gui.setScreen(new TuneSwapScreen()));
+					return 1;
+				})
+				.then(ClientCommands.literal("play")
+						.then(ClientCommands.argument("track", StringArgumentType.greedyString())
+								.suggests((context, builder) -> SharedSuggestionProvider.suggest(trackIds(), builder))
+								.executes(context -> {
+									String query = StringArgumentType.getString(context, "track");
+									TrackKey key = resolve(query);
+									if (key == null) {
+										context.getSource().sendError(Component.translatable("tuneswap.command.not_found", query));
+										return 0;
+									}
+									if (!TuneSwapClient.CONTROLLER.playTrack(key)) {
+										context.getSource().sendError(Component.translatable("tuneswap.command.cannot_play"));
+										return 0;
+									}
+									context.getSource().sendFeedback(Component.translatable("tuneswap.command.playing", key.id()));
+									return 1;
+								})))
+				.then(ClientCommands.literal("next").executes(context -> {
+					TuneSwapClient.CONTROLLER.next();
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.next"));
+					return 1;
+				}))
+				.then(ClientCommands.literal("prev").executes(context -> {
+					TuneSwapClient.CONTROLLER.previous();
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.prev"));
+					return 1;
+				}))
+				.then(ClientCommands.literal("stop").executes(context -> {
+					TuneSwapClient.CONTROLLER.stop();
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.stopped"));
+					return 1;
+				}))
+				.then(ClientCommands.literal("list")
+						.then(ClientCommands.argument("category", StringArgumentType.word())
+								.suggests((context, builder) -> SharedSuggestionProvider.suggest(categoryIds(), builder))
+								.executes(context -> {
+									String category = StringArgumentType.getString(context, "category");
+									listCategory(context.getSource(), category);
+									return 1;
+								}))
+						.executes(context -> {
+							listCategory(context.getSource(), "all");
+							return 1;
+						}))
+				.then(ClientCommands.literal("auto").executes(context -> {
+					TuneSwapClient.CONTROLLER.setMode(PlaybackMode.AUTO);
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.auto"));
+					return 1;
+				}))
+				.then(ClientCommands.literal("lock").executes(context -> {
+					TuneSwapClient.CONTROLLER.setMode(PlaybackMode.LOCKED);
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.locked"));
+					return 1;
+				}))
+				.then(ClientCommands.literal("off").executes(context -> {
+					TuneSwapClient.CONTROLLER.setMode(PlaybackMode.OFF);
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.off"));
+					return 1;
+				}))
+				.then(ClientCommands.literal("system")
+						.then(ClientCommands.literal("on").executes(context -> {
+							TuneSwapClient.CONTROLLER.setMode(PlaybackMode.SYSTEM);
+							context.getSource().sendFeedback(Component.translatable("tuneswap.command.system_on"));
+							return 1;
+						}))
+						.then(ClientCommands.literal("off").executes(context -> {
+							TuneSwapClient.CONTROLLER.setMode(PlaybackMode.AUTO);
+							context.getSource().sendFeedback(Component.translatable("tuneswap.command.system_off"));
+							return 1;
+						}))
+						.executes(context -> {
+							context.getSource().sendFeedback(Component.literal(TuneSwapClient.SYSTEM.describe()));
+							return 1;
+						}))
+				.then(ClientCommands.literal("priority")
+						.then(ClientCommands.argument("target", StringArgumentType.word())
+								.suggests((context, builder) -> SharedSuggestionProvider.suggest(List.of("disc", "noteblock"), builder))
+								.then(ClientCommands.argument("mode", StringArgumentType.word())
+										.suggests((context, builder) -> SharedSuggestionProvider.suggest(List.of("ignore", "pause", "duck", "stop"), builder))
+										.executes(context -> setPriority(context.getSource(),
+												StringArgumentType.getString(context, "target"),
+												StringArgumentType.getString(context, "mode"),
+												-1.0F))
+										.then(ClientCommands.argument("level", IntegerArgumentType.integer(0, 100))
+												.executes(context -> setPriority(context.getSource(),
+														StringArgumentType.getString(context, "target"),
+														StringArgumentType.getString(context, "mode"),
+														IntegerArgumentType.getInteger(context, "level") / 100.0F)))))
+						.executes(context -> {
+							context.getSource().sendFeedback(Component.literal(TuneSwapClient.PRIORITY.describe()));
+							return 1;
+						}))
+				.then(ClientCommands.literal("playlist")
+						.then(ClientCommands.literal("save")
+								.then(ClientCommands.argument("name", StringArgumentType.greedyString())
+										.executes(context -> {
+											String playlistName = StringArgumentType.getString(context, "name");
+											com.tuneswap.playlist.Playlist playlist = TuneSwapClient.PLAYLISTS.create(playlistName);
+											playlist.entries().addAll(TuneSwapClient.CONTROLLER.queue().entries());
+											playlist.touch();
+											TuneSwapClient.PLAYLISTS.save(playlist);
+											context.getSource().sendFeedback(Component.literal(
+													"saved " + playlist.size() + " tracks to '" + playlistName + "'"));
+											return 1;
+										})))
+						.then(ClientCommands.literal("load")
+								.then(ClientCommands.argument("name", StringArgumentType.greedyString())
+										.suggests((context, builder) -> SharedSuggestionProvider.suggest(playlistNames(), builder))
+										.executes(context -> {
+											String playlistName = StringArgumentType.getString(context, "name");
+											var playlist = findPlaylist(playlistName);
+											if (playlist == null) {
+												context.getSource().sendError(Component.literal("No playlist named " + playlistName));
+												return 0;
+											}
+											TuneSwapClient.CONTROLLER.playQueueOf(playlist.entries(), playlist.name());
+											context.getSource().sendFeedback(Component.literal(
+													"loaded '" + playlist.name() + "' (" + playlist.size() + ")"));
+											return 1;
+										})))
+						.then(ClientCommands.literal("export")
+								.then(ClientCommands.argument("name", StringArgumentType.greedyString())
+										.suggests((context, builder) -> SharedSuggestionProvider.suggest(playlistNames(), builder))
+										.executes(context -> {
+											var playlist = findPlaylist(StringArgumentType.getString(context, "name"));
+											if (playlist == null) {
+												context.getSource().sendError(Component.literal("No such playlist"));
+												return 0;
+											}
+											try {
+												Path target = com.tuneswap.playlist.PlaylistIO.exportM3U8(playlist,
+														TuneSwapConfig.configDir().resolve("export"));
+												context.getSource().sendFeedback(Component.literal("exported to " + target));
+												return 1;
+											} catch (Exception e) {
+												context.getSource().sendError(Component.literal("export failed: " + e.getMessage()));
+												return 0;
+											}
+										})))
+						.then(ClientCommands.literal("import")
+								.then(ClientCommands.argument("file", StringArgumentType.greedyString())
+										.executes(context -> {
+											Path file = Path.of(StringArgumentType.getString(context, "file"));
+											try {
+												var keys = com.tuneswap.playlist.PlaylistIO.importM3U8(file);
+												var playlist = TuneSwapClient.PLAYLISTS.create(file.getFileName().toString());
+												playlist.entries().addAll(keys);
+												playlist.touch();
+												TuneSwapClient.PLAYLISTS.save(playlist);
+												context.getSource().sendFeedback(Component.literal(
+														"imported " + keys.size() + " entries"));
+												return 1;
+											} catch (Exception e) {
+												context.getSource().sendError(Component.literal("import failed: " + e.getMessage()));
+												return 0;
+											}
+										}))))
+				.then(ClientCommands.literal("local")
+						.then(ClientCommands.argument("folder", StringArgumentType.greedyString())
+								.executes(context -> {
+									String folder = StringArgumentType.getString(context, "folder");
+									TuneSwapClient.LOCAL.loadFolder(Path.of(folder), true);
+									context.getSource().sendFeedback(Component.translatable("tuneswap.command.local_scan", folder));
+									return 1;
+								}))
+						.executes(context -> {
+							TuneSwapClient.LOCAL.pickAndLoad();
+							context.getSource().sendFeedback(Component.translatable("tuneswap.command.local_pick"));
+							return 1;
+						}))
+				.then(ClientCommands.literal("reload").executes(context -> {
+					TuneSwapClient.LIBRARY.markDirty();
+					TuneSwapClient.LIBRARY.rebuild();
+					TuneSwapClient.JUKEBOX.markDirty();
+					context.getSource().sendFeedback(Component.translatable("tuneswap.command.reloaded",
+							TuneSwapClient.LIBRARY.trackCount(), TuneSwapClient.LIBRARY.poolCount()));
+					return 1;
+				}))
+				.then(ClientCommands.literal("status").executes(context -> {
+					status(context.getSource());
+					return 1;
+				}));
+	}
+
+	private static int setPriority(FabricClientCommandSource source, String target, String modeName, float level) {
+		PriorityMode mode = PriorityMode.byName(modeName, null);
+		if (mode == null) {
+			source.sendError(Component.literal("Unknown priority mode: " + modeName));
+			return 0;
+		}
+		TuneSwapConfig.Rule rule = target.equalsIgnoreCase("disc")
+				? TuneSwapClient.CONFIG.priority.disc
+				: TuneSwapClient.CONFIG.priority.noteblock;
+		rule.mode = mode.name();
+		if (level >= 0.0F) {
+			rule.duck_level = level;
+		}
+		TuneSwapClient.CONFIG.save();
+		source.sendFeedback(Component.literal(target + " -> " + rule.mode + " (" + rule.duck_level + ")"));
+		return 1;
+	}
+
+	private static void status(FabricClientCommandSource source) {
+		PlaybackController controller = TuneSwapClient.CONTROLLER;
+		QueueState queue = controller.queue();
+		source.sendFeedback(Component.literal("mode=" + controller.mode()
+				+ " track=" + (controller.currentTrack() == null ? "-" : controller.currentTrack().id())
+				+ " queue=" + (queue.cursor() + 1) + "/" + queue.size()
+				+ " repeat=" + queue.repeat() + " shuffle=" + queue.shuffle()));
+		source.sendFeedback(Component.literal("duck=" + String.format("%.2f", controller.duckFactor())
+				+ " " + TuneSwapClient.PRIORITY.describe()));
+		source.sendFeedback(Component.literal("system: " + TuneSwapClient.SYSTEM.describe()));
+		source.sendFeedback(Component.literal("local: " + TuneSwapClient.LOCAL.statusLine()));
+	}
+
+	private static void listCategory(FabricClientCommandSource source, String categoryId) {
+		TrackCategory category = TuneSwapClient.LIBRARY.category(categoryId);
+		source.sendFeedback(Component.literal(categoryId + " (" + category.size() + ")"));
+		int index = 1;
+		for (LibraryTrack track : category.tracks()) {
+			source.sendFeedback(Component.literal(index++ + ". " + track.soundLocation()));
+		}
+	}
+
+	private static List<String> playlistNames() {
+		List<String> names = new ArrayList<>();
+		for (com.tuneswap.playlist.Playlist playlist : TuneSwapClient.PLAYLISTS.all()) {
+			names.add(playlist.name());
+		}
+		return names;
+	}
+
+	private static com.tuneswap.playlist.Playlist findPlaylist(String name) {
+		for (com.tuneswap.playlist.Playlist playlist : TuneSwapClient.PLAYLISTS.all()) {
+			if (playlist.name().equalsIgnoreCase(name)) {
+				return playlist;
+			}
+		}
+		return null;
+	}
+
+	private static TrackKey resolve(String query) {
+		TrackKey parsed = TrackKey.parse(query);
+		if (parsed != null) {
+			return parsed;
+		}
+		for (LibraryTrack track : TuneSwapClient.LIBRARY.allTracks()) {
+			if (track.soundLocation().toString().equals(query) || track.soundLocation().getPath().equals(query)) {
+				return track.key();
+			}
+		}
+		for (LibraryTrack track : TuneSwapClient.LIBRARY.allTracks()) {
+			if (track.soundLocation().toString().contains(query)) {
+				return track.key();
+			}
+		}
+		TuneSwap.LOG.debug("No track matched '{}'", query);
+		return null;
+	}
+
+	private static List<String> trackIds() {
+		List<String> ids = new ArrayList<>();
+		for (LibraryTrack track : TuneSwapClient.LIBRARY.allTracks()) {
+			ids.add(track.soundLocation().toString());
+		}
+		return ids;
+	}
+
+	private static List<String> categoryIds() {
+		List<String> ids = new ArrayList<>();
+		ids.add("all");
+		ids.add("discs");
+		ids.add("local");
+		for (TrackCategory category : TuneSwapClient.LIBRARY.categories()) {
+			ids.add(category.id());
+		}
+		return ids;
+	}
+}

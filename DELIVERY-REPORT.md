@@ -1199,6 +1199,78 @@ PRIORITY.uninstall();   // 监听器不用跨世界存在
 * 停止按钮按下后应真的停住（不会再自动跳到下一首）；
 * HUD 显示、封面、进度条与上一版一致。
 
+## 21. SYSTEM 模式：不断播 / 悬浮窗消失
+
+### 21.1 切到 SYSTEM 后仍在放歌
+
+`applyMode()` 里调用的是 `killAllMusic()`，而它原来只做两件事：
+
+```java
+manager.stopPlaying();                       // 清掉 MusicManager 的引用
+soundManager.stop(id, SoundSource.MUSIC);    // 只扫 path 以 "music." 开头的原版事件
+```
+
+我们自己的曲目是 `tuneswap:custom/...` 的虚拟事件，**两条都不匹配**：`stopPlaying()` 只是把字段
+置空，真正在播的流式 channel 没有被 `stop(instance)`。所以切到 SYSTEM（以及上一轮修的"退世界"）
+都出现了"模式变了但声音还在"的现象。
+
+**修复**：在 `stopPlaying()` **之前**从 `MusicManagerAccessor` 取出当前实例，再显式停掉：
+
+```java
+SoundInstance playing = ((MusicManagerAccessor) manager).tuneswap$getCurrentMusic();
+manager.stopPlaying();
+if (playing != null) soundManager.stop(playing);   // SoundEngine#stop(SoundInstance)
+```
+
+放进 `killAllMusic()` 后，`stop()`、模式切换、退世界三条路径共用同一套逻辑。
+
+### 21.2 SYSTEM 模式下悬浮窗整个消失
+
+`extractRenderState` 的早退条件写成了：
+
+```java
+if (!info.hasTrack() && info.hint() == null) return;   // 旧
+```
+
+而 SYSTEM 模式的 `snapshot()` 是 `new NowPlaying(null, session.title(), ...)` —— **系统曲目没有
+TrackKey**（`key == null`），`hint` 只在"系统空闲"时才非空。于是只要操作系统那边真的有媒体在放，
+`!hasTrack() && hint == null` 就成立，整张卡片被当成"没什么可显示"直接 return。
+
+顺带还埋着一个 NPE：切歌检测里 `info.hint().equals(lastHint)` 在 `hint == null` 时会抛异常
+（只是被上面的早退挡住了）。
+
+**修复**：
+
+```java
+boolean nothingToShow = !info.hasTrack() && info.hint() == null && info.title().isBlank();
+```
+
+并把 `title` / `artist` 纳入变化检测，这样系统曲目切歌时 ON_CHANGE 计时会重新计时：
+
+```java
+trackChanged = !Objects.equals(info.hint(), lastHint)
+        || !info.origin().equals(lastOrigin)
+        || !info.title().equals(lastSystemTitle)
+        || !info.artist().equals(lastSystemArtist);
+```
+
+> 期望行为：SYSTEM 模式有会话时显示系统曲目（`auto_degrade` 会按平台能力把 CARD 降成 BAR/MINIMAL）；
+> 系统无会话时显示一条 150×14 的"系统媒体空闲"提示条，而不是空白。
+
+### 21.3 本轮验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL` |
+| 2 | `tools/verify_mixins.py` | 6 mixins / 8 目标成员，0 failure |
+| 3 | 代码路径 | `killAllMusic` 顺序（取实例 → stopPlaying → stop(instance) → 原版事件兜底）已覆盖 `stop()`、`applyMode()`、退世界三处 |
+
+### 21.4 仍需人工确认
+
+* LOCKED 播放中切到 SYSTEM：声音应当**立即**停；切回 LOCKED 再从队列播放应正常；
+* SYSTEM 模式下 HUD：有外部播放器时显示曲目，没有时显示空闲提示条，`常显` 下都不会消失；
+* SYSTEM 模式的封面位应显示系统封面（或占位图），不应再出现唱片/唱片机图标。
+
 ---
 
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

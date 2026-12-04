@@ -218,16 +218,8 @@ public final class PlaybackController {
 	}
 
 	public void stop() {
-		// Stop the channel we know about first: leaving a world may clear MusicManager's own
-		// reference before this runs, and a streaming sound outlives the level that started it -
-		// which is exactly how the BGM kept playing over the main menu.
-		Minecraft minecraft = Minecraft.getInstance();
-		if (minecraft != null && minecraft.getMusicManager() != null) {
-			SoundInstance instance = ((MusicManagerAccessor) minecraft.getMusicManager()).tuneswap$getCurrentMusic();
-			if (instance != null && minecraft.getSoundManager() != null) {
-				minecraft.getSoundManager().stop(instance);
-			}
-		}
+		// killAllMusic stops the instance we started as well (see its javadoc); a streaming sound
+		// outlives the level / mode that started it unless it is stopped explicitly.
 		killAllMusic();
 		stopped = true;
 		current = null;
@@ -439,19 +431,35 @@ public final class PlaybackController {
 		return pausedByPriority;
 	}
 
-	/** Stops every MUSIC-source sound so that only one BGM can ever exist (PLAN §5.6). */
+	/**
+	 * Stops every MUSIC-source sound so that only one BGM can ever exist (PLAN §5.6).
+	 * <p>
+	 * The vanilla music event ids are not enough: our own tracks are streamed under
+	 * {@code tuneswap:custom/...}, which no {@code music.*} sweep will ever match. The instance has
+	 * to be taken from {@link MusicManager} <b>before</b> {@code stopPlaying()} clears it, otherwise
+	 * the channel keeps streaming - that is why switching to SYSTEM mode (or leaving the world) left
+	 * the previous track audible.
+	 */
 	public void killAllMusic() {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft == null) {
 			return;
 		}
 		MusicManager manager = minecraft.getMusicManager();
+		SoundManager soundManager = minecraft.getSoundManager();
+		SoundInstance playing = manager == null ? null : ((MusicManagerAccessor) manager).tuneswap$getCurrentMusic();
 		if (manager != null) {
 			manager.stopPlaying();
 		}
-		SoundManager soundManager = minecraft.getSoundManager();
 		if (soundManager == null) {
 			return;
+		}
+		if (playing != null) {
+			try {
+				soundManager.stop(playing);
+			} catch (Exception e) {
+				TuneSwap.LOG.debug("Cannot stop the current music instance", e);
+			}
 		}
 		if (musicEventCache.isEmpty()) {
 			for (Identifier id : soundManager.getAvailableSounds()) {

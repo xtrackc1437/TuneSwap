@@ -20,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * The floating now-playing window (PLAN §5.9). Registered through Fabric's
@@ -53,6 +54,8 @@ public final class NowPlayingHud implements HudElement {
 	private TrackKey lastTrackKey;
 	private String lastHint;
 	private String lastOrigin = "";
+	private String lastSystemTitle;
+	private String lastSystemArtist;
 	private long changedAt;
 
 	/**
@@ -127,9 +130,10 @@ public final class NowPlayingHud implements HudElement {
 		}
 
 		NowPlaying info = controller.snapshot();
-		if (!info.hasTrack() && info.hint() == null) {
-			// AUTO / OFF / nothing queued: draw nothing instead of an empty card.
-			// Only the SYSTEM idle hint keeps the footprint (PLAN §5.14.6).
+		// Nothing at all: AUTO / OFF / stopped playback. SYSTEM mode is different - it has no
+		// TrackKey (the OS owns the track), so "no key" must not be mistaken for "nothing to show":
+		// that early return is why the card vanished as soon as SYSTEM mode was selected.
+		if (!info.hasTrack() && info.hint() == null && info.title().isBlank()) {
 			covers.cancel(); // stop waiting for a cover while nothing is playing
 			return;
 		}
@@ -138,10 +142,17 @@ public final class NowPlayingHud implements HudElement {
 			trackChanged = !info.key().equals(lastTrackKey);
 			lastTrackKey = info.key();
 			lastHint = null;
+			lastSystemTitle = null;
+			lastSystemArtist = null;
 		} else {
-			trackChanged = !info.hint().equals(lastHint) || !info.origin().equals(lastOrigin);
+			trackChanged = !Objects.equals(info.hint(), lastHint)
+					|| !info.origin().equals(lastOrigin)
+					|| !info.title().equals(lastSystemTitle)
+					|| !info.artist().equals(lastSystemArtist);
 			lastHint = info.hint();
 			lastOrigin = info.origin();
+			lastSystemTitle = info.title();
+			lastSystemArtist = info.artist();
 			lastTrackKey = null; // so the same track re-arms the timer after an idle hint
 		}
 		if (trackChanged) {

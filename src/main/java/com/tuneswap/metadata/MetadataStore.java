@@ -60,9 +60,15 @@ public final class MetadataStore {
 		}
 	}
 
-	/** Metadata for a vanilla background track, keyed by {@code Identifier#toShortLanguageKey()}. */
+	/**
+	 * Metadata for a vanilla background track.
+	 * <p>
+	 * Keys are the language-file keys ({@code music.game.calm1}). Sound <em>files</em> are addressed
+	 * with slashes ({@code music/game/calm1}), and {@link Identifier#toShortLanguageKey()} returns
+	 * that path untouched - it does not rewrite slashes - so the dots have to be produced here.
+	 */
 	public TrackMeta forSound(Identifier soundLocation) {
-		String key = soundLocation.toShortLanguageKey();
+		String key = languageKey(soundLocation);
 		TrackMeta meta = tracks.get(key);
 		if (meta != null && meta.title() != null) {
 			return meta;
@@ -72,8 +78,9 @@ public final class MetadataStore {
 	}
 
 	/** Metadata for a jukebox song, keyed by {@code jukebox_song.<namespace>.<path>}. */
-	public TrackMeta forDisc(Identifier soundLocation, Component description, Integer lengthSeconds) {
-		String key = "jukebox_song." + soundLocation.getNamespace() + "." + soundLocation.getPath().replace('/', '.');
+	public TrackMeta forDisc(Identifier songId, Component description, Integer lengthSeconds) {
+		// Unlike the language keys above this one keeps the namespace: jukebox_song.minecraft.13
+		String key = "jukebox_song." + songId.getNamespace() + "." + songId.getPath().replace('/', '.');
 		TrackMeta meta = tracks.get(key);
 		TrackMeta fromDescription = fromArtistDashTitle(description == null ? null : description.getString());
 		if (meta == null) {
@@ -105,6 +112,15 @@ public final class MetadataStore {
 	}
 
 	// ------------------------------------------------------------------
+
+	/**
+	 * Turns an identifier into the key used by the language file and by {@code vanilla_tracks.json}:
+	 * {@code minecraft:music/game/calm1} -> {@code music.game.calm1}.
+	 */
+	private static String languageKey(Identifier id) {
+		String path = id.getPath().replace('/', '.');
+		return "minecraft".equals(id.getNamespace()) ? path : id.getNamespace() + "." + path;
+	}
 
 	private static TrackMeta fromLanguageKey(String key) {
 		try {

@@ -264,7 +264,7 @@ public final class TuneSwapScreen extends Screen {
 
 		if ("discs".equals(selectedCategory)) {
 			for (JukeboxLibrary.DiscEntry disc : TuneSwapClient.JUKEBOX.entries()) {
-				TrackMeta meta = TuneSwapClient.METADATA.forDisc(disc.soundLocation(), disc.description(), disc.lengthSeconds());
+				TrackMeta meta = TuneSwapClient.METADATA.forDisc(disc.songId(), disc.description(), disc.lengthSeconds());
 				if (!matches(meta.displayTitle(disc.songId().getPath()), meta.artist(), disc.songId().toString())) {
 					continue;
 				}
@@ -344,8 +344,9 @@ public final class TuneSwapScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		this.extractBackground(graphics, mouseX, mouseY, partialTick);
-
+		// No extractBackground() here: Screen#extractRenderStateWithTooltipAndSubtitles already
+		// calls it in the previous stratum. Calling it again re-enters extractBlurredBackground and
+		// GuiRenderState throws "Can only blur once per frame".
 		int listX = LEFT_WIDTH + 4;
 		int listY = HEADER_HEIGHT + 2;
 		int listWidth = this.width - listX - 6;
@@ -358,6 +359,16 @@ public final class TuneSwapScreen extends Screen {
 		drawHeader(graphics, listX, listWidth);
 
 		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	}
+
+	/**
+	 * Without this override the base class falls back to the panorama plus a blurred menu background
+	 * (that branch is meant for the title screen), which is both wrong looking in-game and the
+	 * source of the "blur once per frame" crash. In a world we want the plain dim gradient.
+	 */
+	@Override
+	public boolean isInGameUi() {
+		return this.minecraft != null && this.minecraft.level != null;
 	}
 
 	private void drawHeader(GuiGraphicsExtractor graphics, int listX, int listWidth) {

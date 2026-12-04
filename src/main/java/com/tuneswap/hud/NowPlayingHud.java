@@ -48,6 +48,11 @@ public final class NowPlayingHud implements HudElement {
 		}
 
 		NowPlaying info = controller.snapshot();
+		if (!info.hasTrack() && info.hint() == null) {
+			// AUTO / OFF / nothing queued: draw nothing instead of an empty card.
+			// Only the SYSTEM idle hint keeps the footprint (PLAN §5.14.6).
+			return;
+		}
 		long now = Util.getMillis();
 		String key = info.hasTrack() ? info.key().asString() : (info.origin() + "|" + info.hint());
 		if (!key.equals(lastKey)) {
@@ -90,15 +95,17 @@ public final class NowPlayingHud implements HudElement {
 
 	private void draw(GuiGraphicsExtractor graphics, Minecraft minecraft, NowPlaying info,
 			HudStyle style, TuneSwapConfig.Hud config, float alpha) {
+		// Sizes are in GUI-scaled units. At GUI scale 4 the scaled screen is only ~544 px wide, so
+		// the card is kept close to the vanilla toast width (160) instead of a third of the screen.
 		int width = switch (style) {
-			case MINIMAL -> 170;
-			case BAR -> 200;
-			case CARD -> 216;
+			case MINIMAL -> 150;
+			case BAR -> 150;
+			case CARD -> 160;
 		};
 		int height = switch (style) {
-			case MINIMAL -> 18;
-			case BAR -> 30;
-			case CARD -> 56;
+			case MINIMAL -> 14;
+			case BAR -> 24;
+			case CARD -> 40;
 		};
 
 		int screenWidth = graphics.guiWidth();
@@ -150,37 +157,41 @@ public final class NowPlayingHud implements HudElement {
 			case MINIMAL -> {
 				String line = info.artist().isBlank() ? info.title() : info.artist() + " - " + info.title();
 				int textY = y + (height - minecraft.font.lineHeight) / 2;
-				graphics.fill(x + 6, y + 5, x + 8, y + 13, multiplyAlpha(COLOR_ACCENT, alpha));
-				graphics.fill(x + 9, y + 3, x + 11, y + 13, multiplyAlpha(COLOR_ACCENT, alpha));
-				graphics.text(minecraft.font, ellipsize(minecraft, line, width - 24), x + 16, textY, textColor);
+				graphics.fill(x + 5, y + 5, x + 7, y + 11, multiplyAlpha(COLOR_ACCENT, alpha));
+				graphics.fill(x + 8, y + 3, x + 10, y + 11, multiplyAlpha(COLOR_ACCENT, alpha));
+				graphics.text(minecraft.font, ellipsize(minecraft, line, width - 18), x + 13, textY, textColor);
 			}
 			case BAR -> {
-				graphics.text(minecraft.font, ellipsize(minecraft, info.title(), width - 16), x + 8, y + 6, textColor);
+				graphics.text(minecraft.font, ellipsize(minecraft, info.title(), width - 12), x + 6, y + 3, textColor);
 				String subtitle = subtitle(info, config);
 				if (!subtitle.isBlank()) {
-					graphics.text(minecraft.font, ellipsize(minecraft, subtitle, width - 16), x + 8, y + 17, subtleColor);
+					graphics.text(minecraft.font, ellipsize(minecraft, subtitle, width - 12), x + 6, y + 12, subtleColor);
 				}
-				drawProgress(graphics, info, x + 8, y + height - 7, width - 16, alpha);
+				if (config.show_progress) {
+					drawProgress(graphics, info, x + 6, y + height - 3, width - 12, alpha);
+				}
 			}
 			case CARD -> {
-				int artSize = 44;
-				int artX = x + 6;
+				int artSize = 28;
+				int artX = x + 5;
 				int artY = y + 6;
 				drawCover(graphics, minecraft, info, artX, artY, artSize, alpha);
 
-				int textX = artX + artSize + 8;
-				int textWidth = width - (textX - x) - 8;
-				graphics.text(minecraft.font, ellipsize(minecraft, info.title(), textWidth), textX, y + 7, textColor);
+				int textX = artX + artSize + 7;
+				int textWidth = width - (textX - x) - 5;
+				graphics.text(minecraft.font, ellipsize(minecraft, info.title(), textWidth), textX, y + 4, textColor);
 
 				String subtitle = subtitle(info, config);
 				if (!subtitle.isBlank()) {
-					graphics.text(minecraft.font, ellipsize(minecraft, subtitle, textWidth), textX, y + 18, subtleColor);
+					graphics.text(minecraft.font, ellipsize(minecraft, subtitle, textWidth), textX, y + 14, subtleColor);
 				}
-				drawProgress(graphics, info, textX, y + height - 14, textWidth, alpha);
 
-				if (config.show_progress && info.hasProgress()) {
-					String time = TrackMeta.formatTime(info.positionSec()) + " / " + TrackMeta.formatTime(info.durationSec());
-					graphics.text(minecraft.font, time, textX, y + height - 24, subtleColor);
+				if (config.show_progress) {
+					if (info.hasProgress()) {
+						String time = TrackMeta.formatTime(info.positionSec()) + " / " + TrackMeta.formatTime(info.durationSec());
+						graphics.text(minecraft.font, time, textX, y + 24, subtleColor);
+					}
+					drawProgress(graphics, info, textX, y + height - 4, textWidth, alpha);
 				}
 			}
 		}

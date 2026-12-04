@@ -367,4 +367,108 @@ blit(Identifier location, int x0, int y0, int x1, int y1, float u0, float u1, fl
 
 ---
 
+## 12. 人工测试第二轮：GUI 崩溃 + HUD 尺寸 + 曲目信息（均已修复）
+
+来源：`crash-2026-12-04_21.58.39-client.txt` 与用户口述的三条反馈。
+
+### 12.1 打开 GUI 即崩：`Can only blur once per frame`
+
+```
+IllegalStateException: Can only blur once per frame
+    at GuiRenderState.blurBeforeThisStratum(GuiRenderState.java:52)
+    at GuiGraphicsExtractor.blurBeforeThisStratum(GuiGraphicsExtractor.java:150)
+    at Screen.extractBlurredBackground(Screen.java:394)
+    at Screen.extractBackground(Screen.java:384)
+    at TuneSwapScreen.extractRenderState(TuneSwapScreen.java:347)
+```
+
+`Screen#extractRenderStateWithTooltipAndSubtitles` 的字节码是：
+
+```
+nextStratum() -> extractBackground(...) -> nextStratum() -> extractRenderState(...) -> extractDeferredElements(...)
+```
+
+即**基类已经在上一层级画过背景**；我们的 `extractRenderState` 里又显式调了一次 `this.extractBackground(...)`，
+第二次进入 `extractBlurredBackground` 就撞上了"每帧只能糊一次"的断言。修法：删掉这次调用，背景交给基类。
+
+同时补了 `isInGameUi()` 覆写：
+
+```java
+@Override
+public boolean isInGameUi() { return this.minecraft != null && this.minecraft.level != null; }
+```
+
+`Screen#isInGameUi()` 默认返回 **false**，于是 `extractBackground` 走进了"标题界面"分支
+（全景图 + 模糊 + 菜单背景）。在存档里打开 GUI 显然是错的，而且这正是会触发模糊的那条分支。
+覆写后：在存档里 → `extractTransparentBackground`（一层竖向渐变），在主菜单 → 全景图（基类那一次调用，只糊一次）。
+原生 `AbstractContainerScreen` 也是这么覆写（直接 `return true`）。
+
+### 12.2 HUD 太大
+
+崩溃报告里有一行关键信息：`Screen size: Scaled: (544, 313)` —— GUI 缩放 4 时，GUI 坐标系只有 544×313，
+而 CARD 卡片是 216×56，等于占掉屏幕宽度的 40%（原版 toast 才 160×32）。
+
+| 形态 | 原尺寸 | 现尺寸 |
+|---|---|---|
+| `MINIMAL` | 170 × 18 | 150 × 14 |
+| `BAR` | 200 × 30 | 150 × 24 |
+| `CARD` | 216 × 56（封面 44） | 160 × 40（封面 28） |
+
+CARD 内部重排为：封面 28×28 在 (5,6)，文本列从 x+40 起，曲名 y+4 / 作者·专辑 y+14 / 时间 y+24 / 进度条 y+36。
+`show_progress=false` 现在会同时关掉时间文字与进度条（原来只关文字，进度条照画）。
+
+另外修了一个"空卡片"：`AUTO`/`OFF`/队列空时 `snapshot()` 返回 `IDLE`，`hasTrack()` 为 false 且没有 hint，
+旧代码照样画一个空框。现在这种情况直接不画（`hint` 存在的 SYSTEM 提示态仍然保留占位，符合 PLAN §5.14.6）。
+
+### 12.3 曲目信息显示成 `music/xxx`
+
+根因在 `MetadataStore#forSound`：
+
+```java
+String key = soundLocation.toShortLanguageKey();   // minecraft:music/game/calm1 -> "music/game/calm1"
+```
+
+`Identifier#toShortLanguageKey()` 对 `minecraft` 命名空间**只做"去掉命名空间"**，并不把 `/` 换成 `.`
+（javap 已确认：`namespace.equals("minecraft") ? path : toLanguageKey()`）。而元数据与语言文件的键是点号形式
+（`music.game.creative.aria_math`），于是必然查不到，回退链最后落到 `titleFallback()` 的 `getPath()` —— 也就是你看到的 `music/game/...`。
+
+同一处还有第二个 bug：`PlaybackController#metadataFor` 与 `TuneSwapScreen#buildLibraryRows` 调
+`forDisc(...)` 时传的是**音效位置**，而 `jukebox_song` 的键是**注册表 id**（`jukebox_song.minecraft.13`），
+唱片标题因此也永远查不到。现改为传 `disc.songId()`，并且该键保留命名空间（与 `music.*` 相反）。
+
+### 12.4 本轮实际执行的验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL`，`tuneswap-0.1.0.jar` 298 232 B |
+| 2 | `Screen` 渲染链路 | 反编译确认基类已调 `extractBackground`，重复调用必触发断言（与崩溃栈一致） |
+| 3 | **脱离游戏跑真实元数据查询** | 见下，10 条样例全部命中 |
+
+第 3 项用了新办法：`./gradlew --init-script .tmp/cp-init.gradle dumpRuntimeClasspath` 把 Loom 解析出的
+138 条运行时依赖导成文本，再用它 + 编译产物 + `src/main/resources` 作为 classpath 直接跑 `main()`
+（`java -Dfile.encoding=UTF-8 MetaProbe`）。这样 `MetadataStore` 走的是真实的 Gson、真实的 `Identifier`，
+不是复刻逻辑。输出节选：
+
+```
+music/game/creative/aria_math   title=Aria Math      artist=C418          album=Minecraft - Volume Beta   5:09
+music/game/a_familiar_room      title=A Familiar Room artist=Aaron Cherof album=Minecraft: Trails&Tales   4:01
+music/game/endless              title=Endless        artist=Lena Raine    album=Minecraft: Tricky Trials  6:42
+music/game/end/boss             title=Boss           artist=C418          album=null                      5:46
+disc 13                         title=13             artist=C418          2:58
+disc pigstep                    title=Pigstep        artist=Lena Raine    2:58
+```
+
+> 修复前同样的输入会得到 `title=null`，HUD 才回退成路径。`music/go/menu1` 之类查不到是我探针里把 id 猜错了
+> （26.3 的菜单曲叫 `beginning_2` / `floating_trees` / `moog_city_2` / `mutation`），不是代码问题。
+
+### 12.5 仍需人工确认
+
+- GUI 是否能正常打开。左栏按钮按 21 px 步进、从 y=36 起，最多 13 个（全部 + 8 分类 + 唱片/本地/选文件夹/系统）
+  时末个按钮落在 288~306，仍在 313 高度内（底栏只占右侧，`x` 从 `LEFT_WIDTH+8` 起），但只剩 7 px 余量，
+  真实界面下是否拥挤需要你看一眼。
+- 新尺寸下 HUD 的观感、`GUI scale` 1/2/3/4 下的位置；
+- 封面是否真的画出来了（参数语义已按 12.1 的 `blit` 结论修正，但像素只能你看）。
+
+---
+
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

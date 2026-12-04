@@ -397,7 +397,7 @@ public final class PlaybackController {
 			if (meta.durationSec() == null) {
 				JukeboxLibrary.DiscEntry disc = TuneSwapClient.JUKEBOX.findBySound(sound.toString());
 				if (disc != null) {
-					meta = TuneSwapClient.METADATA.forDisc(sound, disc.description(), disc.lengthSeconds());
+					meta = TuneSwapClient.METADATA.forDisc(disc.songId(), disc.description(), disc.lengthSeconds());
 				}
 			}
 			return meta;

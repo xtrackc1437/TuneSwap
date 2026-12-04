@@ -28,6 +28,8 @@ import java.util.List;
  */
 public final class PlaybackController {
 	private static final long START_GRACE_MS = 1000L;
+	/** How long a track may look idle before we call it dead even though the duration says otherwise. */
+	private static final long STALL_TIMEOUT_MS = 5000L;
 
 	private final VirtualTrackRegistry registry = new VirtualTrackRegistry();
 	private final QueueState queue = new QueueState();
@@ -37,6 +39,7 @@ public final class PlaybackController {
 	private TrackKey current;
 	private Music currentMusic;
 	private long startedAtMs;
+	private long expectedEndMs;
 	private long lastActiveAtMs;
 	private boolean pausedByPriority;
 	private float duckTarget = 1.0F;
@@ -85,6 +88,8 @@ public final class PlaybackController {
 		mode = newMode;
 		current = null;
 		currentMusic = null;
+		startedAtMs = 0L;
+		expectedEndMs = 0L;
 		pausedByPriority = false;
 		duckTarget = 1.0F;
 		duckCurrent = 1.0F;
@@ -116,19 +121,51 @@ public final class PlaybackController {
 
 	// ------------------------------------------------------------------ playback
 
-	/** Plays one specific track right away (used by the GUI / commands for preview). */
+	/** Plays one specific track right away (used by commands and single selections). */
 	public boolean playTrack(TrackKey key) {
 		if (key == null) {
 			return false;
 		}
-		if (mode != PlaybackMode.LOCKED) {
-			setMode(PlaybackMode.LOCKED);
-			if (mode != PlaybackMode.LOCKED) {
-				return false;
-			}
+		if (!ensureLocked()) {
+			return false;
 		}
+		// The queue is the single source of truth for "what is playing": without an entry here
+		// tick() would treat the track as already finished one second after it started.
+		List<TrackKey> single = new ArrayList<>(1);
+		single.add(key);
+		queue.setEntries(single);
+		queue.select(0);
 		startTrack(key);
 		return current != null;
+	}
+
+	/**
+	 * Plays {@code keys} starting at {@code index} - used by the GUI so that clicking a row also
+	 * enqueues the rest of the visible list instead of a one-off track.
+	 */
+	public boolean playListFrom(List<TrackKey> keys, int index) {
+		if (keys == null || keys.isEmpty() || index < 0 || index >= keys.size()) {
+			return false;
+		}
+		if (!ensureLocked()) {
+			return false;
+		}
+		queue.setEntries(new ArrayList<>(keys));
+		TrackKey first = queue.select(index);
+		if (first == null) {
+			return false;
+		}
+		startTrack(first);
+		revision++;
+		return current != null;
+	}
+
+	private boolean ensureLocked() {
+		if (mode == PlaybackMode.LOCKED) {
+			return true;
+		}
+		setMode(PlaybackMode.LOCKED);
+		return mode == PlaybackMode.LOCKED;
 	}
 
 	/** Loads a list of tracks into the queue and starts playing from the top. */
@@ -154,6 +191,7 @@ public final class PlaybackController {
 		current = null;
 		currentMusic = null;
 		startedAtMs = 0L;
+		expectedEndMs = 0L;
 		revision++;
 	}
 
@@ -214,11 +252,26 @@ public final class PlaybackController {
 		manager.stopPlaying();
 		manager.startPlaying(music);
 
+		Minecraft client = Minecraft.getInstance();
+		SoundInstance instance = ((MusicManagerAccessor) manager).tuneswap$getCurrentMusic();
+		boolean activeNow = instance != null && client.getSoundManager() != null
+				&& client.getSoundManager().isActive(instance);
+		String resolved = instance == null ? "none"
+				: instance.getIdentifier() + " -> " + (instance.getSound() == null ? "?" : instance.getSound().getLocation());
+		TuneSwap.LOG.info("Playback started: {} instance={} active={}",
+				key.asString(), resolved, activeNow);
+
 		current = key;
 		currentMusic = music;
 		startedAtMs = System.currentTimeMillis();
 		lastActiveAtMs = startedAtMs;
 		pausedByPriority = false;
+		// Metadata duration is the only trustworthy "when does this end" signal: the sound engine
+		// reports a track as inactive while a stream is still opening, which used to look like
+		// "finished" one second after the click.
+		TrackMeta meta = metadataFor(key);
+		Integer duration = meta.durationSec();
+		expectedEndMs = duration != null && duration > 0 ? startedAtMs + duration * 1000L : 0L;
 		revision++;
 	}
 
@@ -246,8 +299,21 @@ public final class PlaybackController {
 			lastActiveAtMs = now;
 			return;
 		}
-		if (now - lastActiveAtMs < START_GRACE_MS) {
+		long silentFor = now - lastActiveAtMs;
+		if (silentFor < START_GRACE_MS) {
 			return;
+		}
+
+		// "Not active" only means "finished" when the metadata says the track should be over.
+		// Opening a stream (or the first few ticks after a click) also reports inactive.
+		boolean shouldStillBePlaying = expectedEndMs > 0L && now < expectedEndMs - 1000L;
+		if (shouldStillBePlaying && silentFor < STALL_TIMEOUT_MS) {
+			return;
+		}
+		if (shouldStillBePlaying) {
+			TuneSwap.LOG.warn("Track {} went silent {} ms after start (expected {} ms): the sound engine "
+							+ "did not start it, advancing",
+					current == null ? "?" : current.asString(), now - startedAtMs, expectedEndMs - startedAtMs);
 		}
 
 		// The current track finished (stream exhausted) - move on.
@@ -256,6 +322,7 @@ public final class PlaybackController {
 			current = null;
 			currentMusic = null;
 			startedAtMs = 0L;
+			expectedEndMs = 0L;
 			revision++;
 			return;
 		}

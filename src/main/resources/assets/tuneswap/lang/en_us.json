@@ -1,17 +1,13 @@
 {
 	"tuneswap.screen.title": "TuneSwap",
 	"tuneswap.subtitle.track": "Music",
-
 	"key.tuneswap.open": "Open TuneSwap",
 	"key.tuneswap.hud": "Toggle now playing HUD",
 	"key.category.tuneswap.keys": "TuneSwap",
-
 	"tuneswap.tab.library": "Library",
 	"tuneswap.tab.queue": "Queue",
 	"tuneswap.tab.playlists": "Playlists",
-
 	"tuneswap.search.hint": "Search title / artist / id",
-
 	"tuneswap.category.all": "All music",
 	"tuneswap.category.overworld_general": "Overworld",
 	"tuneswap.category.overworld_biome": "Overworld biomes",
@@ -25,7 +21,6 @@
 	"tuneswap.category.local": "Local folder",
 	"tuneswap.category.local_pick": "Add folder...",
 	"tuneswap.category.system": "System now playing",
-
 	"tuneswap.button.play": "Play",
 	"tuneswap.button.stop": "Stop",
 	"tuneswap.button.previous": "Prev",
@@ -40,20 +35,16 @@
 	"tuneswap.button.hud.off": "HUD: off",
 	"tuneswap.button.disc_rule": "Disc: %s",
 	"tuneswap.button.note_rule": "Note block: %s",
-
 	"tuneswap.header.library": "Library - %s tracks",
 	"tuneswap.header.queue": "Queue - %s tracks",
 	"tuneswap.header.playlists": "Playlists - %s entries",
 	"tuneswap.header.now": "Now: %s",
 	"tuneswap.list.empty": "Nothing here yet",
-
 	"tuneswap.hint.system_idle": "System is not playing music",
-
 	"tuneswap.local.unsupported.hint": "This format cannot be decoded by TuneSwap, convert it to OGG, MP3 or WAV",
 	"tuneswap.local.unsupported.flac": "FLAC is not supported",
 	"tuneswap.local.unsupported.m4a": "M4A is not supported",
 	"tuneswap.local.unsupported.unknown": "Unknown container",
-
 	"tuneswap.command.not_found": "No track matched: %s",
 	"tuneswap.command.cannot_play": "Cannot play that track",
 	"tuneswap.command.playing": "Playing: %s",
@@ -67,5 +58,18 @@
 	"tuneswap.command.system_off": "System now playing disabled",
 	"tuneswap.command.local_scan": "Scanning %s",
 	"tuneswap.command.local_pick": "Pick a folder...",
-	"tuneswap.command.reloaded": "Library reloaded: %s tracks in %s pools"
+	"tuneswap.command.reloaded": "Library reloaded: %s tracks in %s pools",
+	"tuneswap.command.hud_set": "HUD enabled=%s visibility=%s",
+	"tuneswap.command.help.header": "TuneSwap commands (/tuneswap, short /ts):",
+	"tuneswap.command.help.open": "  /ts                          open the TuneSwap GUI",
+	"tuneswap.command.help.play": "  /ts play <id or title>       play one track",
+	"tuneswap.command.help.control": "  /ts next | prev | stop       queue transport",
+	"tuneswap.command.help.mode": "  /ts auto | lock | off        playback mode; /ts system [on|off]",
+	"tuneswap.command.help.hud": "  /ts hud [on|off|always|change|hidden]",
+	"tuneswap.command.help.list": "  /ts list [category]          list tracks",
+	"tuneswap.command.help.priority": "  /ts priority <disc|noteblock> <ignore|pause|duck|stop> [0-100]",
+	"tuneswap.command.help.playlist": "  /ts playlist save|load|export|import <name>",
+	"tuneswap.command.help.local": "  /ts local [folder]           scan a folder of local files",
+	"tuneswap.command.help.status": "  /ts status | reload | help",
+	"tuneswap.button.hud.always": "HUD: Always"
 }

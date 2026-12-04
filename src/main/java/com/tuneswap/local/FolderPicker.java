@@ -1,31 +1,31 @@
 package com.tuneswap.local;
 
 import com.tuneswap.TuneSwap;
+import com.tuneswap.TuneSwapClient;
 import net.minecraft.client.Minecraft;
-import org.lwjgl.sdl.SDLDialog;
-import org.lwjgl.sdl.SDLError;
-import org.lwjgl.sdl.SDLStdinc;
-import org.lwjgl.sdl.SDL_DialogFileCallbackI;
-import org.lwjgl.system.MemoryUtil;
 
+import javax.swing.JFileChooser;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Native folder picker through SDL3 (26.3 removed GLFW / tinyfd, PLAN §5.15.1).
+ * Folder picker backed by Swing's {@link JFileChooser} (PLAN §5.15.1).
  * <p>
- * The SDL callback can fire on any thread, so the result is always marshalled back to the client
- * thread. A null list means "error", an empty list means "the user cancelled"; the two are reported
- * separately.
+ * The previous SDL3 implementation ({@code SDL_ShowOpenFolderDialog}) killed the process: the
+ * dialog lives on the same SDL instance that drives the game window, cancelling it left the client
+ * unresponsive and picking a folder crashed a few seconds later, both without a Java crash report
+ * (i.e. native). Every native call is gone now: the chooser runs on its own daemon thread (Swing on
+ * the EDT), never touches the render thread, and the result is marshalled back with
+ * {@link Minecraft#execute}.
  */
 public final class FolderPicker {
-	private static final List<SDL_DialogFileCallbackI> LIVE_CALLBACKS = new ArrayList<>();
-
 	public interface Listener {
 		/**
 		 * @param folder the chosen folder, or null when cancelled / failed
-		 * @param error  an error message when SDL reported a failure, otherwise null
+		 * @param error  an error message when the dialog itself failed, otherwise null
 		 */
 		void onResult(Path folder, String error);
 	}
@@ -34,46 +34,66 @@ public final class FolderPicker {
 	}
 
 	public static void pickFolder(Listener listener) {
-		Minecraft minecraft = Minecraft.getInstance();
-		if (minecraft.getWindow() == null) {
-			listener.onResult(null, "No game window available");
-			return;
-		}
-
-		SDL_DialogFileCallbackI[] holder = new SDL_DialogFileCallbackI[1];
-		SDL_DialogFileCallbackI callback = (userdata, fileList, filter) -> {
-			String picked = null;
+		Path start = startDirectory();
+		Thread thread = new Thread(() -> {
+			Path chosen = null;
 			String error = null;
 			try {
-				if (fileList == 0L) {
-					error = SDLError.SDL_GetError();
-				} else {
-					long first = MemoryUtil.memGetAddress(fileList);
-					if (first != 0L) {
-						picked = MemoryUtil.memUTF8(first);
+				AtomicReference<Path> result = new AtomicReference<>();
+				SwingUtilities.invokeAndWait(() -> {
+					try {
+						UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+					} catch (Exception ignored) {
+						// the cross platform look and feel is fine
 					}
-					SDLStdinc.nSDL_free(fileList);
-				}
+					JFileChooser chooser = new JFileChooser();
+					if (start != null) {
+						chooser.setCurrentDirectory(start.toFile());
+					}
+					chooser.setDialogTitle("TuneSwap - choose a music folder");
+					chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+					chooser.setAcceptAllFileFilterUsed(false);
+					chooser.setMultiSelectionEnabled(false);
+					if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION
+							&& chooser.getSelectedFile() != null) {
+						result.set(chooser.getSelectedFile().toPath());
+					}
+				});
+				chosen = result.get();
 			} catch (Throwable t) {
 				error = t.toString();
+				TuneSwap.LOG.warn("Swing folder chooser failed", t);
 			}
 
-			final String resolvedPath = picked;
-			final String resolvedError = error;
-			minecraft.execute(() -> {
-				LIVE_CALLBACKS.remove(holder[0]);
-				listener.onResult(resolvedPath == null ? null : Path.of(resolvedPath), resolvedError);
-			});
-		};
+			final Path folder = chosen;
+			final String message = error;
+			Minecraft minecraft = Minecraft.getInstance();
+			if (minecraft != null) {
+				minecraft.execute(() -> listener.onResult(folder, message));
+			} else {
+				listener.onResult(folder, message);
+			}
+		}, "TuneSwap-FolderPicker");
+		thread.setDaemon(true);
+		thread.start();
+	}
 
-		holder[0] = callback;
-		LIVE_CALLBACKS.add(callback);
+	private static Path startDirectory() {
 		try {
-			SDLDialog.SDL_ShowOpenFolderDialog(callback, 0L, minecraft.getWindow().handle(), (CharSequence) null, false);
-		} catch (Throwable t) {
-			LIVE_CALLBACKS.remove(callback);
-			TuneSwap.LOG.warn("SDL folder dialog failed", t);
-			listener.onResult(null, t.toString());
+			String last = TuneSwapClient.CONFIG == null ? null : TuneSwapClient.CONFIG.local.last_folder;
+			if (last != null && !last.isBlank()) {
+				Path path = Path.of(last);
+				if (Files.isDirectory(path)) {
+					return path;
+				}
+			}
+			Path music = Path.of(System.getProperty("user.home", "."), "Music");
+			if (Files.isDirectory(music)) {
+				return music;
+			}
+		} catch (Exception ignored) {
+			// fall through to the chooser default
 		}
+		return null;
 	}
 }

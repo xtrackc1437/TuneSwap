@@ -53,9 +53,23 @@ public final class TuneSwapScreen extends Screen {
 
 	private EditBox searchBox;
 	private final List<Row> rows = new ArrayList<>();
+	/** Screen to return to (ModMenu / another mod's config screen); null means "back to the game". */
+	private final Screen parent;
 
 	public TuneSwapScreen() {
+		this(null);
+	}
+
+	public TuneSwapScreen(Screen parent) {
 		super(Component.translatable("tuneswap.screen.title"));
+		this.parent = parent;
+	}
+
+	@Override
+	public void onClose() {
+		if (this.minecraft != null && this.minecraft.gui != null) {
+			this.minecraft.gui.setScreen(parent);
+		}
 	}
 
 	@Override
@@ -141,7 +155,7 @@ public final class TuneSwapScreen extends Screen {
 			PlaybackController controller = TuneSwapClient.CONTROLLER;
 			Row row = selectedRow >= 0 && selectedRow < rows.size() ? rows.get(selectedRow) : null;
 			if (row != null && row.playable()) {
-				controller.playTrack(row.key());
+				playFromRows(row);
 			} else if (controller.mode() != com.tuneswap.audio.PlaybackMode.LOCKED) {
 				controller.toggleLocked();
 			}
@@ -178,9 +192,17 @@ public final class TuneSwapScreen extends Screen {
 
 		x += 78;
 		addRenderableWidget(Button.builder(hudLabel(), b -> {
-			TuneSwapConfig config = TuneSwapClient.CONFIG;
-			config.hud.enabled = !config.hud.enabled;
-			config.save();
+			TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
+			// off -> on (fade after each change) -> always -> off
+			if (!hud.enabled) {
+				hud.enabled = true;
+				hud.visibility = "ON_CHANGE";
+			} else if ("ALWAYS".equalsIgnoreCase(hud.visibility)) {
+				hud.enabled = false;
+			} else {
+				hud.visibility = "ALWAYS";
+			}
+			TuneSwapClient.CONFIG.save();
 			b.setMessage(hudLabel());
 		}).bounds(x, y, 74, 18).build());
 
@@ -218,7 +240,13 @@ public final class TuneSwapScreen extends Screen {
 	}
 
 	private Component hudLabel() {
-		return Component.translatable(TuneSwapClient.CONFIG.hud.enabled ? "tuneswap.button.hud.on" : "tuneswap.button.hud.off");
+		TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
+		if (!hud.enabled) {
+			return Component.translatable("tuneswap.button.hud.off");
+		}
+		return Component.translatable("ALWAYS".equalsIgnoreCase(hud.visibility)
+				? "tuneswap.button.hud.always"
+				: "tuneswap.button.hud.on");
 	}
 
 	private Component discRuleLabel() {
@@ -236,6 +264,33 @@ public final class TuneSwapScreen extends Screen {
 		TuneSwapClient.CONFIG.ui.last_category = id;
 		TuneSwapClient.CONFIG.save();
 		rebuildRows();
+	}
+
+	/**
+	 * Plays the clicked row and enqueues the rest of the visible list behind it. Queueing matters:
+	 * a track that is not in the queue is treated as "finished" by the controller on the first tick
+	 * where the sound engine reports it idle.
+	 */
+	private void playFromRows(Row row) {
+		List<TrackKey> keys = new ArrayList<>();
+		int playIndex = -1;
+		for (Row candidate : rows) {
+			if (candidate.key() == null || !candidate.playable()) {
+				continue;
+			}
+			if (candidate == row) {
+				playIndex = keys.size();
+			}
+			keys.add(candidate.key());
+		}
+		if (playIndex >= 0) {
+			selectedRow = rows.indexOf(row);
+			TuneSwap.LOG.info("GUI play: '{}' ({} of {} queued)", row.title(), playIndex + 1, keys.size());
+			TuneSwapClient.CONTROLLER.playListFrom(keys, playIndex);
+		} else {
+			TuneSwap.LOG.info("GUI play: '{}' (single track)", row.title());
+			TuneSwapClient.CONTROLLER.playTrack(row.key());
+		}
 	}
 
 	// ------------------------------------------------------------------ rows
@@ -494,7 +549,7 @@ public final class TuneSwapScreen extends Screen {
 		}
 
 		if (row.playable() && row.key() != null) {
-			TuneSwapClient.CONTROLLER.playTrack(row.key());
+			playFromRows(row);
 			rebuildRows();
 			return true;
 		}

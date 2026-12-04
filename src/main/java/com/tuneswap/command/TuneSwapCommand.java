@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 
 import java.nio.file.Path;
@@ -226,7 +227,54 @@ public final class TuneSwapCommand {
 				.then(ClientCommands.literal("status").executes(context -> {
 					status(context.getSource());
 					return 1;
+				}))
+				.then(ClientCommands.literal("hud")
+						.then(ClientCommands.literal("on").executes(context -> setHud(context.getSource(), true, null)))
+						.then(ClientCommands.literal("off").executes(context -> setHud(context.getSource(), false, null)))
+						.then(ClientCommands.literal("always").executes(context -> setHud(context.getSource(), true, "ALWAYS")))
+						.then(ClientCommands.literal("change").executes(context -> setHud(context.getSource(), true, "ON_CHANGE")))
+						.then(ClientCommands.literal("hidden").executes(context -> setHud(context.getSource(), false, null)))
+						.executes(context -> {
+							TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
+							context.getSource().sendFeedback(Component.literal(
+									"hud enabled=" + hud.enabled + " style=" + hud.style
+											+ " anchor=" + hud.anchor + " visibility=" + hud.visibility
+											+ " scale=" + hud.scale + " opacity=" + hud.opacity));
+							return 1;
+						}))
+				.then(ClientCommands.literal("help").executes(context -> {
+					help(context.getSource());
+					return 1;
 				}));
+	}
+
+	private static int setHud(FabricClientCommandSource source, boolean enabled, String visibility) {
+		TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
+		hud.enabled = enabled;
+		if (visibility != null) {
+			hud.visibility = visibility;
+		}
+		TuneSwapClient.CONFIG.save();
+		source.sendFeedback(Component.translatable("tuneswap.command.hud_set",
+				String.valueOf(hud.enabled), hud.visibility));
+		return 1;
+	}
+
+	private static void help(FabricClientCommandSource source) {
+		source.sendFeedback(Component.translatable("tuneswap.command.help.header"));
+		String[] keys = {
+				"open", "play", "control", "mode", "hud", "list", "priority", "playlist", "local", "status"
+		};
+		for (String key : keys) {
+			// grey usage lines, one command per line
+			source.sendFeedback(Component.translatable("tuneswap.command.help." + key).withStyle(ChatFormatting.GRAY));
+		}
+		PlaybackController controller = TuneSwapClient.CONTROLLER;
+		TuneSwapConfig.Hud hud = TuneSwapClient.CONFIG.hud;
+		source.sendFeedback(Component.literal("mode=" + controller.mode()
+				+ " queue=" + controller.queue().size()
+				+ " hud=" + (hud.enabled ? "on" : "off") + "/" + hud.visibility
+				+ " tracks=" + TuneSwapClient.LIBRARY.trackCount()));
 	}
 
 	private static int setPriority(FabricClientCommandSource source, String target, String modeName, float level) {

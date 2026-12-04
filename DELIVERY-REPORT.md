@@ -471,4 +471,123 @@ disc pigstep                    title=Pigstep        artist=Lena Raine    2:58
 
 ---
 
+## 13. 人工测试第三轮：选择文件夹卡死 / 点选不播放 / HUD 不出现 / 无 ModMenu 按钮
+
+### 13.1 选择文件夹后卡死、选完延迟崩溃
+
+原实现直接调 SDL3 的原生对话框：
+
+```java
+SDLDialog.SDL_ShowOpenFolderDialog(callback, 0L, minecraft.getWindow().handle(), null, false);
+```
+
+它在渲染线程上执行（按钮回调就是在这条线程），而 SDL 的这个模态对话框会自己去驱动事件循环。
+取消时对话框关闭但事件泵停在中间 → 客户端不再响应；选中时回调里 `MemoryUtil.memUTF8` 读指针、
+`nSDL_free(fileList)`、再把结果丢回 `minecraft.execute`，整个生命周期都在 SDL 与游戏共用的一套
+原生状态里打转。两次事故都**没有 crash-report、也没有 hs_err_pid 日志**，说明进程不是被 Java 异常
+带走的（要么被手动结束，要么原生层直接倒下）。
+
+修法：**把 SDL 全部删掉**，改用 Swing 的 `JFileChooser`：
+
+* 在独立守护线程上 `SwingUtilities.invokeAndWait(...)` 打开 `JFileChooser`（`DIRECTORIES_ONLY`）；
+* 结果通过 `Minecraft#execute` 回到客户端线程，和渲染线程完全解耦；
+* 初始目录取 `local.last_folder`，否则 `~/Music`，再否则系统默认。
+
+`glfw`/`lwjgl-sdl` 依赖、回调保活表、`SDL_free` 全部移除 —— 这条路径上不再有任何原生调用。
+
+### 13.2 列表能看不能播（连带 HUD 空白）
+
+日志与配置给出了确凿证据：
+
+```
+[22:15:20] (TuneSwap) Playback mode SYSTEM -> LOCKED     <- 点击确实到达了
+run/config/tuneswap/tuneswap.json: "mode":"LOCKED", "hud":{"enabled":true,...}
+```
+
+也就是说点击生效、模式切了、HUD 也是开的，但**没有声音、HUD 也没有内容**。原因在
+`PlaybackController`：
+
+```java
+public boolean playTrack(TrackKey key) { ... startTrack(key); }   // 从不写 queue
+public void tick() {
+    boolean active = soundManager.isActive(playing);
+    if (active) { ...; return; }
+    if (now - lastActiveAtMs < 1000) return;
+    TrackKey nextKey = queue.moveNext(true);   // queue 是空的 -> null
+    if (nextKey == null) { current = null; currentMusic = null; }   // 于是把当前的曲目清掉
+}
+```
+
+队列是空的，于是"这首歌播完了"的判定在点击后约 1 秒就成立：`currentMusic` 被清空 →
+`MinecraftMixin#situationalMusic()` 返回 null → 原版 `MusicManager` 立刻停掉声音；`snapshot()`
+也回到 `IDLE`，HUD 自然什么都不画。
+
+修法三件事：
+
+1. `playTrack` 先把队列写成单曲，`playListFrom(keys, index)` 写入整张可见列表并定位光标 ——
+   点一行就等于"从这行开始播放这个列表"，队列能自然往下走；
+2. `startTrack` 记录 `expectedEndMs`（来自元数据时长），`tick` 只有在**超过预期时长**（或静音超过
+   5 s 的停滞阈值）时才认为结束。打开流的那几帧"未激活"不再被误判成播完；
+3. 新增一条 INFO：`Playback started: <track> instance=<event -> sound> active=<bool>`，
+   下次一眼就能看出声音引擎到底有没有接。
+
+### 13.3 悬浮窗"没出现"
+
+三个原因叠加：
+
+* 主因是 13.2 —— 没有正在播放的曲目时，HUD 按设计不画（上一轮刚把"空卡片"去掉）；
+* 默认 `visibility=ON_CHANGE`：只在切歌后显示 5 s 再淡出（PLAN D5），常驻需要 `ALWAYS`；
+* 刚进存档时看到的那几秒空框，是上一轮已修掉的 `IDLE` 空卡片。
+
+现在：GUI 里的悬浮窗按钮改成三态循环 **关 → 开（切歌显示）→ 常显 → 关**，另外新增
+`/ts hud [on|off|always|change|hidden]` 与 `/ts hud` 查询。配置里 `enabled` 一直是 `true`，
+不存在开关失效的问题。
+
+### 13.4 ModMenu 里没有配置按钮
+
+ModMenu 只给**声明了 `modmenu` 入口点**的模组画配置按钮，而 `fabric.mod.json` 里只有 `client`
+入口点 —— 我们从来没实现过 `ModMenuApi`，所以不是"按钮没显示"，是"没有任何东西可以显示"。
+
+补上的东西：
+
+* `build.gradle`：`compileOnly "com.terraformersmc:modmenu:21.0.0"`（`transitive = false`），
+  仓库指向 `maven.terraformersmc.com`；**不打进 jar**，ModMenu 仍是用户自选；
+* `com.tuneswap.compat.ModMenuIntegration implements ModMenuApi`，`getModConfigScreenFactory()`
+  返回 `TuneSwapScreen::new`（TuneSwap 没有独立设置页，列表界面本身就是设置界面）；
+* `fabric.mod.json`：`entrypoints.modmenu` + `suggests.modmenu`；
+* `TuneSwapScreen` 增加 `TuneSwapScreen(Screen parent)` 并在 `onClose()` 里 `gui.setScreen(parent)`，
+  这样从 ModMenu 进来 ESC 会回到模组列表而不是直接回游戏。
+
+Fabric 的入口点是按 key 惰性加载的，没装 ModMenu 时这段代码根本不会被触碰。
+
+### 13.5 新增 `/tuneswap help`
+
+```
+/ts help
+```
+
+打印 10 行用法 + 一行实时状态（mode / queue / hud / tracks），中英双语。`/ts` 与 `/tuneswap`
+两个根命令都有。
+
+### 13.6 本轮验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL`，`tuneswap-0.1.0.jar` 303 366 B |
+| 2 | 产物内容 | `com/tuneswap/compat/ModMenuIntegration.class` 在；`com/terraformersmc/**` **不在**（仅编译期） |
+| 3 | 入口点 | jar 内 `fabric.mod.json` 含 `entrypoints.modmenu` 与 `suggests.modmenu` |
+| 4 | mixin 目标 | `tools/verify_mixins.py`：6 个 mixin / 0 失败 |
+| 5 | 语言键 | 中英各 73 键，完全一致；代码引用的键无缺失 |
+| 6 | ModMenu 版本匹配 | 本地 `run/mods/modmenu-21.0.0.jar` 的 `fabric.mod.json` 声明 `minecraft >= 26.3-`，与工程一致 |
+
+### 13.7 仍需人工确认
+
+* 点选后是否真的有声音（日志里 `Playback started:` 的 `active=` 会给出答案；若为 false 且随后
+  出现 `went silent ... advancing`，说明虚拟音效没被引擎接受，需要继续查 `SoundBufferLibrary`）；
+* Swing 对话框在游戏前台是否可见（全屏独占模式下有可能被压在游戏窗口后面，必要时先切窗口化）；
+* 从 ModMenu 进入 GUI 后 ESC 是否回到模组列表；
+* 三态悬浮窗按钮的文案与观感。
+
+---
+
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

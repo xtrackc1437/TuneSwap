@@ -17,6 +17,7 @@
 | 依赖打包 | `META-INF/jars/jlayer-1.0.1.jar`（jar-in-jar，LGPL 可替换） |
 | 静态校验 | 6 个 mixin / 8 个目标成员 **全部存在**（`tools/verify_mixins.py`）；语言键 60/60 双语对齐，代码引用的 38 个键无缺失 |
 | 未验证 | 一切**运行期**行为（mixin 注入、GUI、HUD、SDL 对话框、SMTC sidecar）——需人工启动客户端 |
+| 测试环境 | 已按 `OffWhitelist` 对齐：华为云 Gradle 镜像 + BMCLAPI + JDK 固定；`configureClientLaunch` 通过，26.3 资源（478 MB）已下载；`runClient` 就绪**但未启动** |
 
 ---
 
@@ -33,25 +34,36 @@
 | Fabric Loader | 0.20.1 | 0.20.1（stable） | 与 fabric meta 一致 |
 | Fabric API | 0.166.2+26.3 | **0.167.0+26.3** | 官方示例 mod 当前 pin 该版本，更贴近 26.3 最新修正 |
 
-### 2.2 为解决网络阻塞所做的环境处理（**不在仓库内**）
+### 2.2 测试环境（已按 `G:\source\OffWhitelist` 的成熟配置对齐）
 
-Gradle wrapper 需要 `gradle-9.7.1-bin.zip`，但下载不可用。处理方式：
+首轮构建时 `services.gradle.org` 只有 ~40 KB/s 且频繁 `Connection reset`，我临时用「复制本机已解压发行版到
+wrapper 缓存」绕过。**随后参照同机已跑通的 26.3 工程 `G:\source\OffWhitelist`，改为镜像方案并删除该 hack 的依赖**：
 
-1. 使用本机已解压的 `~/.gradle/wrapper/dists/gradle-9.7.1-bin/<hash-A>/gradle-9.7.1`；
-2. 复制到 wrapper 针对当前 `distributionUrl` 计算出的缓存目录 `<hash-B>/`，并 `touch gradle-9.7.1-bin.zip.ok`；
-3. 此后 `./gradlew` 直接复用本地分发，不再联网。
+| 项 | OffWhitelist 的做法 | TuneSwap 采纳结果 |
+|---|---|---|
+| Gradle 分发 | `mirrors.huaweicloud.com/gradle/gradle-9.7.1-bin.zip` | ✅ 同源，实测 **1.37 MB/s**（原站 ~40 KB/s） |
+| 插件仓库 | Fabric + BMCLAPI + plugin portal + central，并用 `resolutionStrategy.eachPlugin` 把 Loom 解析成 `useModule` | ✅ 全部采纳（见 `settings.gradle`） |
+| 项目仓库 | `mavenCentral` + Fabric | ✅ 追加 BMCLAPI 作为 Maven Central 镜像（`build.gradle`） |
+| JVM | `org.gradle.java.home` 固定到本机 JDK | ✅ 固定 **jdk-25.0.5.1+2**（PATH 上的 `java` 是 JDK 8，Gradle 9 无法在它上面跑） |
+| 超时 | `connectionTimeout`/`socketTimeout` = 300 s | ✅ 同值 |
+| Loom 版本 | **1.18.4** | ✅ 与我第一轮的判断一致（1.19.x 要求 Gradle ≥ 9.8.0） |
+| 进程内其它 | `serverOnlyMinecraftJar()`（服务端模组） | ❌ 不适用：TuneSwap 是纯客户端模组，需要 client jar |
 
-> 该操作只影响本机缓存；仓库中 `gradle/wrapper/gradle-wrapper.properties` 仍指向官方 URL（9.7.1）。
-> 在正常网络环境下 `./gradlew build` 可直接工作。
+采纳后 `./gradlew` 不再需要任何手工缓存操作，也不再需要预先 `export JAVA_HOME`（`org.gradle.java.home`
+生效，实测 Launcher 用 1.8 拉起后由 daemon 切到 JDK 25）。
 
-### 2.3 构建命令
+### 2.3 构建 / 运行命令
 
 ```bash
-export JAVA_HOME=/d/Program_Files/Java/jdk-25.0.5.1+2
-./gradlew build          # 13~20 s（依赖已缓存）
+./gradlew build                  # 8~20 s（依赖已缓存）
+./gradlew configureClientLaunch  # 生成 run/ 并下载 26.3 资源（已完成，478 MB）
+./gradlew runClient              # 启动开发客户端（未执行，按约定留给人工）
 ```
 
-首次解析需下载：Loom 插件、`javazoom:jlayer:1.0.1`、Fabric API。Minecraft client jar 由用户提供的
+`configureClientLaunch` 已成功执行，`~/.gradle/caches/fabric-loom/assets` 中已有 `26.3-34.json` 索引与
+`objects/`，因此人工首次启动不需要再等资源下载。
+
+Minecraft client jar 由用户提供的
 `D:\Program_Files\Games\Minecraft-JE\pcl2\.minecraft\versions\26.3\26.3.jar` 复制到 `.tmp/` 仅用于 `javap`
 侦察；Loom 自行下载的 client jar 位于 `~/.gradle/caches/fabric-loom/26.3/minecraft-client.jar`。
 
@@ -175,7 +187,11 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 | 6 | 语言键 | 脚本比对 | en/zh 各 60 键、无差异；代码引用 38 键无缺失 |
 | 7 | 元数据 | 脚本解析 + 抽样 | 92 条；`music.game.creative.aria_math` = Aria Math / C418 / Volume Beta / 13 / 309 s，与 wiki 一致 |
 | 8 | `getMusicVolume` 调用面 | 常量池扫描 | 仅 `Minecraft`、`MusicManager` |
-| 9 | Git | `git log` | 初始提交 69 文件，无 `.tmp`/`build` 泄漏 |
+| 9 | 运行任务存在 | `./gradlew tasks --all` | `runClient` / `runServer` / `configureClientLaunch` / `downloadAssets` 均列出 |
+| 10 | 客户端启动准备 | `./gradlew configureClientLaunch` | `BUILD SUCCESSFUL`（2m10s），资源 478 MB 已落盘（索引 `26.3-34.json`）；**未启动游戏** |
+| 11 | 镜像可用性 | `curl -r 0-3M` | 华为云 1.37 MB/s（206），BMCLAPI 302 正常转发 |
+| 12 | 免 JAVA_HOME | `unset JAVA_HOME && ./gradlew --version` | 正常，daemon 走 `org.gradle.java.home` 的 JDK 25 |
+| 13 | Git | `git log` | 初始提交 69 文件，无 `.tmp`/`build` 泄漏 |
 
 ---
 
@@ -222,8 +238,9 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 ### 8.3 低优先级（合规/打磨）
 
 8. **LGPL 全文**：`LICENSE-JLAYER` 目前是声明 + 链接，公开发布前需附 LGPL-2.1 全文。
-9. **`java` 环境变量陷阱**：本机 PATH 上的 `java` 是 JDK 8，直接 `java -jar` 会失败；构建必须走
-   `JAVA_HOME`。已写入 README 构建段。
+
+> 原「`java` 环境变量陷阱」已通过 `org.gradle.java.home` 固定 JDK 25 解决（§2.2），不再需要手工 `export JAVA_HOME`。
+> 直接 `java -jar` 仍然会被 PATH 上的 JDK 8 截获，但本项目只产出 mod jar，不涉及该用法。
 
 ### 8.4 建议的下一步（按顺序）
 
@@ -238,7 +255,7 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 
 | 事件 | 处理 |
 |---|---|
-| `services.gradle.org` 下载 40 KB/s 且 reset，wrapper 无法下载 130 MB 分发 | 复用本机已解压 9.7.1 并写入 wrapper 缓存目录（§2.2） |
+| `services.gradle.org` 下载 40 KB/s 且 reset，wrapper 无法下载 130 MB 分发 | 先临时复用本机已解压 9.7.1；随后参照 `OffWhitelist` 改为华为云镜像（1.37 MB/s），已移除对 hack 的依赖（§2.2） |
 | Loom 1.19.7 要求 Gradle ≥ 9.8.0 | 降到 Loom 1.18.4（本机缓存中已存在），工程配置通过 |
 | `javazoom:jlayer` 首次解析被 `libraries.minecraft.net` 的 TLS reset 打断 | 重试一次即成功 |
 | 首次编译 7 个错误（`Map<String,String>` 类型、lambda 变量重名、`Priority.Rule` 限定名、`ResourceKey#location()`、`displayClientMessage`、`Bitstream` 构造声明） | 逐个修正，第二轮 `BUILD SUCCESSFUL` |

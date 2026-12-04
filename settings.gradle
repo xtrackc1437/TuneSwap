@@ -4,8 +4,21 @@ pluginManagement {
 			name = 'Fabric'
 			url = 'https://maven.fabricmc.net/'
 		}
-		mavenCentral()
+		// Maven Central mirror that is reachable from mainland China
+		maven {
+			name = 'BMCLAPI'
+			url = 'https://bmclapi2.bangbang93.com/maven/'
+		}
 		gradlePluginPortal()
+		mavenCentral()
+	}
+	resolutionStrategy {
+		eachPlugin {
+			// Resolve Loom directly instead of through its plugin marker, which some mirrors do not host
+			if (requested.id.id == 'net.fabricmc.fabric-loom') {
+				useModule("net.fabricmc:fabric-loom:${requested.version}")
+			}
+		}
 	}
 }
 

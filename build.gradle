@@ -10,7 +10,16 @@ base {
 }
 
 repositories {
-	// Loom adds the Minecraft / Fabric repositories automatically.
+	// Loom adds the Minecraft / Fabric repositories automatically. The mirrors below are listed
+	// first because the default hosts are unreliable from mainland China (see DELIVERY-REPORT §2).
+	maven {
+		name = 'BMCLAPI'
+		url = 'https://bmclapi2.bangbang93.com/maven/'
+	}
+	maven {
+		name = 'Fabric'
+		url = 'https://maven.fabricmc.net/'
+	}
 	mavenCentral()
 }
 
@@ -29,6 +38,7 @@ dependencies {
 processResources {
 	def modVersion = project.version
 	inputs.property 'version', modVersion
+	filteringCharset = 'UTF-8'
 
 	filesMatching('fabric.mod.json') {
 		expand 'version': modVersion

@@ -65,11 +65,24 @@ breaks. Set `"system": { "enabled": false }` to never start the sidecar.
 ## Building
 
 ```bash
-export JAVA_HOME=/path/to/jdk-25
-./gradlew build      # jar in build/libs/tuneswap-<version>.jar
+./gradlew build        # jar in build/libs/tuneswap-<version>.jar
+./gradlew runClient    # launch a dev client with the mod loaded
 ```
 
-The first run downloads Gradle 9.8.2 plus the Loom/Minecraft dependencies.
+The build is pinned to JDK 25 through `org.gradle.java.home` in `gradle.properties` (the `java` on
+`PATH` on this machine is a JDK 8 JRE, which Gradle 9 cannot run on). Gradle is fetched from the
+Huawei Cloud mirror and Fabric/Maven artifacts additionally try the BMCLAPI mirror first, because
+`services.gradle.org` and `libraries.minecraft.net` are unreliable from mainland China.
+
+| Piece | Version | Note |
+|---|---|---|
+| Gradle | 9.7.1 | mirror: `mirrors.huaweicloud.com/gradle` |
+| Loom | 1.18.4 | 1.19.x requires Gradle ≥ 9.8.0 |
+| Minecraft | 26.3 | client jar fetched by Loom |
+| Fabric Loader / API | 0.20.1 / 0.167.0+26.3 | |
+
+`./gradlew configureClientLaunch` prepares `run/` and downloads the 26.3 assets (~480 MB) so the
+first launch does not have to.
 
 ## Supported audio formats
 

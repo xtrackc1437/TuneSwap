@@ -4,11 +4,9 @@ import com.tuneswap.local.audio.AudioFormatKind;
 import com.tuneswap.metadata.TrackMeta;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Locale;
@@ -38,23 +36,14 @@ public final class TagReaders {
 
 	// ------------------------------------------------------------------ vorbis comments
 
-	private static Map<String, String> readOggComments(Path path) throws IOException {
-		byte[] head = new byte[8192];
-		int read;
-		try (InputStream in = Files.newInputStream(path)) {
-			read = in.readNBytes(head, 0, head.length);
-		}
-		if (read < 64 || head[0] != 'O' || head[1] != 'g' || head[2] != 'g' || head[3] != 'S') {
+	private static Map<String, String> readOggComments(Path path) {
+		// The comment header is the second packet and usually lives on a later page, so walk the
+		// pages instead of sniffing the first 8 KB (which only contains the identification header).
+		byte[] packet = OggVorbis.commentPacket(path);
+		if (packet == null || packet.length < 16) {
 			return Map.of();
 		}
-		int segments = head[26] & 0xFF;
-		int offset = 27 + segments;
-		// first packet: 0x01 "vorbis" ...
-		if (offset + 16 > read || head[offset] != 1) {
-			return Map.of();
-		}
-		offset += 16; // 1 + "vorbis" (6) + version (4) + channels (1) + rate (4)
-		return parseVorbisComments(head, offset, read);
+		return parseVorbisComments(packet, 7, packet.length);
 	}
 
 	private static Map<String, String> readFlacComments(Path path) throws IOException {

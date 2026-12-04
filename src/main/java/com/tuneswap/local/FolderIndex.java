@@ -35,9 +35,10 @@ import java.util.stream.Stream;
 public final class FolderIndex {
 	/**
 	 * Bumped whenever the probe changes in a way that invalidates cached values. 2 = the MP3
-	 * duration fix; without it every file cached by 1 would keep its null duration forever.
+	 * duration fix; 3 = the Ogg Vorbis comment reader now walks pages instead of parsing the
+	 * identification header, so cached Ogg titles/artists from schema 2 are stale.
 	 */
-	private static final int CACHE_SCHEMA = 2;
+	private static final int CACHE_SCHEMA = 3;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 

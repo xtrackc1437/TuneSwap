@@ -32,9 +32,10 @@ public final class NowPlayingHud implements HudElement {
 	private final CoverArtProvider covers = new CoverArtProvider();
 
 	/**
-	 * Vanilla tracks show the jukebox block, local files a disc. The item list is a plain array of
-	 * {@link Item}s - that is safe at class load, unlike {@link ItemStack}, whose data components are
-	 * only bound after the client entrypoint (see {@link #iconFor}).
+	 * Fallback artwork when a track has no embedded cover: vanilla tracks show the jukebox block,
+	 * local files a disc. The item list is a plain array of {@link Item}s - that is safe at class
+	 * load, unlike {@link ItemStack}, whose data components are only bound after the client
+	 * entrypoint (see {@link #iconFor}).
 	 */
 	private static final Item[] DISCS = {
 			Items.MUSIC_DISC_13, Items.MUSIC_DISC_CAT, Items.MUSIC_DISC_BLOCKS, Items.MUSIC_DISC_CHIRP,
@@ -68,6 +69,7 @@ public final class NowPlayingHud implements HudElement {
 		}
 
 		if (!config.enabled) {
+			covers.cancel();
 			return;
 		}
 
@@ -85,6 +87,7 @@ public final class NowPlayingHud implements HudElement {
 		if (!info.hasTrack() && info.hint() == null) {
 			// AUTO / OFF / nothing queued: draw nothing instead of an empty card.
 			// Only the SYSTEM idle hint keeps the footprint (PLAN §5.14.6).
+			covers.cancel(); // stop waiting for a cover while nothing is playing
 			return;
 		}
 		String key = info.hasTrack() ? info.key().asString() : (info.origin() + "|" + info.hint());
@@ -234,6 +237,11 @@ public final class NowPlayingHud implements HudElement {
 		}
 	}
 
+	/** Releases the cover textures; called once when the client shuts down. */
+	public void shutdown() {
+		covers.close();
+	}
+
 	private String subtitle(NowPlaying info, TuneSwapConfig.Hud config) {
 		StringBuilder builder = new StringBuilder();
 		if (!info.artist().isBlank()) {
@@ -261,13 +269,8 @@ public final class NowPlayingHud implements HudElement {
 
 	private void drawCover(GuiGraphicsExtractor graphics, Minecraft minecraft, NowPlaying info,
 			int x, int y, int size, float alpha) {
-		// Vanilla tracks show the jukebox block, local files a disc - both say more about the source
-		// than the abstract equaliser glyph this slot used to fall back to.
-		ItemStack icon = iconFor(info);
-		if (icon != null && drawIcon(graphics, icon, x, y, size)) {
-			return;
-		}
-
+		// Real artwork wins: the OS session cover in SYSTEM mode, the tag cover of a local file.
+		// The jukebox / disc item is only the fallback for tracks without embedded artwork.
 		Identifier texture = covers.textureFor(info);
 		if (texture != null) {
 			try {
@@ -279,6 +282,21 @@ public final class NowPlayingHud implements HudElement {
 				// fall through to the placeholder
 			}
 		}
+		if (covers.isLoading(info)) {
+			// The cover is being read from disk; showing the disc now would flicker into the
+			// artwork a few frames later, so keep the neutral placeholder instead.
+			drawPlaceholder(graphics, x, y, size, alpha);
+			return;
+		}
+
+		ItemStack icon = iconFor(info);
+		if (icon != null && drawIcon(graphics, icon, x, y, size)) {
+			return;
+		}
+		drawPlaceholder(graphics, x, y, size, alpha);
+	}
+
+	private void drawPlaceholder(GuiGraphicsExtractor graphics, int x, int y, int size, float alpha) {
 		graphics.fill(x, y, x + size, y + size, argb(0.45F * alpha, 0x20, 0x30, 0x40));
 		int barColor = multiplyAlpha(COLOR_ACCENT, alpha);
 		int barWidth = 6;
@@ -291,7 +309,8 @@ public final class NowPlayingHud implements HudElement {
 	}
 
 	/**
-	 * Item shown in the artwork slot, or null for sources that have real artwork (SYSTEM).
+	 * Item used as the artwork fallback, or null when there is nothing sensible to draw. Only reached
+	 * when {@link CoverArtProvider} reports no artwork for the track.
 	 * <p>
 	 * The {@link ItemStack} is built lazily and cached per track: constructing one needs the item's
 	 * data components, which are not bound yet when the client entrypoint runs (building one in a
@@ -330,16 +349,18 @@ public final class NowPlayingHud implements HudElement {
 
 	/** Draws a 16x16 item icon scaled into a {@code size} square. Returns false if it cannot. */
 	private boolean drawIcon(GuiGraphicsExtractor graphics, ItemStack stack, int x, int y, int size) {
+		graphics.pose().pushMatrix();
 		try {
-			graphics.pose().pushMatrix();
 			graphics.pose().translate(x, y);
 			graphics.pose().scale(size / 16.0F, size / 16.0F);
 			graphics.item(stack, 0, 0);
-			graphics.pose().popMatrix();
 			return true;
 		} catch (Exception e) {
 			TuneSwap.LOG.warn("Cannot render a track icon", e);
 			return false;
+		} finally {
+			// Also on the failure path: a leaked matrix would shift every later HUD element.
+			graphics.pose().popMatrix();
 		}
 	}
 

@@ -935,4 +935,161 @@ scan2 (cache): tracks=16 in 11 ms
 
 ---
 
+## 18. 本地音乐的内嵌封面
+
+### 18.1 需求
+
+> 对于可以解析出封面的本地音乐，HUD 也使用解析出的封面。唱片图标只作为无法解析到封面图时的 fallback。
+
+改动前本地曲目的封面位只会画唱片图标 —— 代码里根本没有读封面的路径。这一轮补上
+「解析 → 解码 → 上传 → 绘制」全链路，唱片图标降级为兜底。
+
+### 18.2 新增：标签里的图片提取（`local/tags/CoverArt.java`）
+
+| 容器 | 位置 |
+|---|---|
+| MP3 | ID3v2.3/2.4 的 `APIC` 帧，优先图片类型 3（front cover），否则取第一张 |
+| FLAC | `PICTURE`（type 6）metadata block，同样优先 type 3 |
+| Ogg Vorbis | 注释头里的 `METADATA_BLOCK_PICTURE`（base64 的 FLAC picture block），兼容老的 `COVERART` |
+
+要点：
+
+* **不信 MIME**，看魔数。测试库里就有 `image/jpeg` + PNG 载荷的文件（`何处山海万象生.mp3`），
+  按 MIME 走会解不出来；
+* APIC 的 description 字段按编码字节区分单/双字节 NUL（UTF-16 描述是 `00 00`）；
+* 上限：标签 16 MB、图片 8 MB，超了直接当没有，避免畸形文件把堆吃满；
+* 任何异常都返回 `null`，绝不影响播放。
+
+### 18.3 新增：Ogg 页遍历（`local/tags/OggVorbis.java`）
+
+顺带发现并修掉一个老 bug：`TagReaders#readOggComments` 之前在文件前 8 KB 里"跳过 27+段表"
+后直接 `offset += 16`，但那是**标识头**（identification header）的位置，注释头是**第二个
+packet**，通常落在更后面的页上。也就是说 Ogg 的标题/作者一直是解析到垃圾（碰巧被
+try/catch 吞掉，退回文件名）。
+
+现在两者共用 `OggVorbis.commentPacket(path)`：按页读 → 用 lacing 值切 packet → 处理跨页
+continuation（页头 flag bit 0）。测试时故意把注释头拆到两页上验证过。
+
+因为读标签的语义变了，`FolderIndex` 的 `CACHE_SCHEMA` 升到 **3**，旧的 Ogg 条目强制重探。
+
+### 18.4 重写：`hud/CoverArtProvider.java`
+
+* **异步**：读标签 + 解码在单线程 daemon（`TuneSwap cover art`）上做，结果以 volatile 槽位
+  交回渲染线程；换曲时 `generation` 自增让旧任务作废，未消费的 `NativeImage` 立刻 `close()`
+  （它持的是堆外内存，漏了不会给 GC 面子）。
+* **缩略图**：居中裁成正方形 → 区域平均降到 **64×64**。封面槽只有 28 px，1000 px 的原图
+  既浪费显存，在默认最近邻缩小下还会变成噪点。
+* **采样器**：`AbstractTexture` 默认是 `NEAREST` 缩小，28 px 下会有硬边。26.3 已经没有
+  `setFilter`，改成在 `DynamicTexture` 的匿名子类里赋 `sampler`（`blit` 是绘制时
+  `getSampler()`，所以改字段就够了），`LINEAR/LINEAR + CLAMP_TO_EDGE`。
+* 纹理 id 用自增序号（`cover/art_N`），换曲即 `TextureManager#release`；HUD 关闭或没有曲目时
+  也主动释放。
+
+### 18.5 关键发现：26.3 的 `NativeImage.read` 只吃 PNG
+
+第一版直接用 `NativeImage.read(bytes)`，结果 16 张封面里 12 张抛
+`IOException: Bad PNG Signature`。反编译确认：
+
+```
+javap -c com.mojang.blaze3d.platform.NativeImage
+  invokestatic net/minecraft/util/PngInfo.validateHeader:(Ljava/nio/ByteBuffer;)V
+```
+
+即 26.3 已移除 JPEG 支持。改为 `ImageIO.read` 解码（PNG/JPEG/GIF/BMP 全支持），
+再把像素灌进 `new NativeImage(Format.RGBA, 64, 64, false)` 走原版上传路径。
+`ImageIO` 不需要 AWT 显示环境，在无头/渲染线程之外都可用。
+
+### 18.6 HUD 的取值顺序（`hud/NowPlayingHud#drawCover`）
+
+```
+封面贴图（SYSTEM 系统封面 / 本地内嵌封面）
+  ├─ 有 → blit
+  ├─ 正在读 → 画占位图（避免"唱片闪一下变封面"）
+  └─ 确认没有 → 原版=唱片机方块，本地=唱片，其余=均衡器占位
+```
+
+### 18.7 本轮验证
+
+游戏外探针（`java` 直跑，非 Gradle）：
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL`，333 728 B |
+| 2 | `CoverArt.read` 真实目录 16 个文件 | 16/16 有图（4 PNG 载荷 + 12 JPEG），耗时 1–8 ms |
+| 3 | 解码 + 64×64 缩略图 | 16/16 成功，单张 17–71 ms（首张 962 ms 含 ImageIO 类初始化） |
+| 4 | 缩略图目视（放大到 256×256 导出 PPM→PNG） | 「OUTER WILDS」封面，通道顺序与裁切正确 |
+| 5 | 合成 Ogg（注释头跨 2 页 + `METADATA_BLOCK_PICTURE`） | 取回 87 717 B，与原 JPEG 完全等长；TITLE/ARTIST/ALBUM 正确 |
+
+### 18.8 仍需人工确认
+
+* 有封面的本地曲目（如 `Outer Wilds.mp3`、`It Go.mp3`、`何处山海万象生.mp3`）HUD 是否显示封面；
+* 无封面的本地曲目（两个 `Metal Soar Radio-*.mp3`、全部 `.wav`）是否仍是唱片图标；
+* 原版曲目是否仍是唱片机方块，SYSTEM 模式封面是否正常；
+* 切歌瞬间是否有明显卡顿（封面读取在后台线程，理论上只有占位图停留几十毫秒）。
+
+## 19. 「GPU 占用 50%」的排查
+
+### 19.1 先算清楚 HUD 到底提交了多少像素
+
+CARD 形态每帧的绘制清单（全部命中一次）：
+
+| 元素 | 像素量 |
+|---|---|
+| 卡片底 160×40 | 6 400 |
+| 4 条 1 px 边框 | ≈ 400 |
+| 进度条轨道 + 填充 150×2 | ≤ 600 |
+| 封面 28×28 | 784 |
+| 3 行文字（约 60 个字形） | ≈ 3 000 |
+| **合计** | **≈ 11 000 px / 帧，约 10 个 draw call** |
+
+对比：1080p 一帧的世界画面是 2 073 600 px，而 26.3 在 `improvedTransparency` 打开时还要再走
+透明/合成通道，实际每帧的像素量是屏幕的 3–5 倍。
+
+> 也就是说 HUD 卡片占整帧像素量的 **0.1% 量级**。它不是 50% GPU 占用能对得上的数量级。
+
+封面本身同样不是：纹理在**换曲时**上传一次（64×64 = 16 KB），之后每帧只是把已有纹理
+`blit` 28×28，不存在每帧重新解码/上传的路径。
+
+### 19.2 真正吃 GPU 的是视频设置
+
+`run/options.txt`（开发客户端，最后修改 2026-12-05 00:00，即本轮测试用的就是它）：
+
+```
+improvedTransparency:true     <- 26.x 的新版半透明/多重通道，最贵的一项
+renderDistance:32             <- 视距 32 区块，开销近似平方增长
+cloudRange:128
+maxFps:260                    <- 配合 enableVsync:true
+mipmapLevels:4 + maxAnisotropyBit:3
+guiScale:3
+```
+
+这套组合在 1080p 下把主流显卡压到 50% 是**正常结果**，与装不装本模组无关 —— 本模组在 HUD
+之外没有任何渲染代码（6 个 mixin 全部是音乐/音效选择逻辑，没有一处 `@Inject` 到 render 方法）。
+
+### 19.3 验证方法（3 分钟）
+
+1. 进世界后按 **H** 关掉悬浮窗，看任务管理器的 GPU 占用：如果**几乎不变**，就与 HUD 无关；
+2. 关掉 `improvedTransparency`（选项 → 视频设置），再看 GPU：应当明显下降；
+3. 视距 32 → 16、`maxFps` 260 → 120，逐一回收。
+
+### 19.4 本轮顺手做的收敛（不是修复 GPU，但更干净）
+
+| 改动 | 原因 |
+|---|---|
+| 封面纹理改为按曲目 LRU 缓存（最多 8 张，128 KB） | 原来每次换曲都 `new DynamicTexture` + `release` 旧纹理；而**释放可能发生在上一帧的渲染状态仍在引用它的时候**，会让驱动等 GPU。缓存后同类操作降低 8 倍，且驱逐时对应的纹理已至少 8 次换曲未使用，可以安全释放 |
+| `cancel()` / `close()` 拆分 | 「当前没歌」只取消加载，不再丢弃已上传纹理；真正释放留到客户端退出（`TuneSwapClient#shutdown` → `NowPlayingHud#shutdown`） |
+| WAV/M4A 不再进后台线程 | 这两种容器没有可解析的图片标签，直接判 EMPTY，省掉一次文件打开 |
+| `drawIcon` 改 `try/finally` 弹栈 | 原来 `graphics.item` 抛异常时 `popMatrix` 会被跳过，导致同帧后续 HUD 元素全部错位 |
+| `CACHE_SCHEMA` 2 → 3 | 见 18.3，Ogg 标签读取语义已变 |
+
+### 19.5 本轮验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL` |
+| 2 | 封面探针复跑（16 个真实文件） | 16/16 仍有图，未受重构影响 |
+| 3 | 纹理生命周期 | 单曲目只上传一次；LRU 上限 8；退出时统一释放 |
+
+---
+
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

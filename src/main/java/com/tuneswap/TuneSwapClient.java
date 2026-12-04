@@ -138,7 +138,7 @@ public final class TuneSwapClient implements ClientModInitializer {
 		PRIORITY.uninstall();
 		LOCAL.shutdown();
 		if (HUD != null) {
-			// cover textures are released with the texture manager on shutdown
+			HUD.shutdown(); // releases the cached cover textures
 		}
 		TuneSwap.LOG.info("TuneSwap stopped");
 	}

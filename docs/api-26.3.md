@@ -74,11 +74,21 @@ HudElementRegistry.addLast(Identifier, HudElement);
 
 `GuiGraphicsExtractor` (the only draw entry point):
 
-* `fill(int, int, int, int, int argb)`
+* `fill(int x0, int y0, int x1, int y1, int argb)` — absolute corner coordinates, not width/height
 * `text(Font, Component, int x, int y, int argb)` (also `String` / `FormattedCharSequence` overloads)
-* `blit(Identifier, int x, int y, int w, int h, float u, float v, float uw, float vh)`
+* `blit(Identifier, int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1)`
 * `blitSprite(RenderPipeline, Identifier, int, int, int, int)`
 * `guiWidth()`, `guiHeight()`, `pose()` → `org.joml.Matrix3x2fStack`
+
+> **`blit` signature, verified twice** (it is easy to get wrong — an earlier note in this file
+> claimed `x, y, w, h, u, v, uw, vh`, which produced an inverted quad):
+> `javap -v` on `GuiGraphicsExtractor` exposes `MethodParameters`
+> `location, x0, y0, x1, y1, u0, u1, v0, v1`, and the single vanilla call site
+> (`LoomScreen` → `blit(atlasLocation, 0, 0, 5, 10, u0, u1, v0, v1)`) matches.
+> The floats are forwarded unchanged to
+> `BlitRenderState(x0, y0, x1, y1, u0, u1, v0, v1)` and straight into `VertexConsumer#setUv`, so
+> **u/v are normalised 0..1** — `blitSprite` feeds them from `TextureAtlasSprite#getU0/#getU1/#getV0/#getV1`.
+> Correct full-texture call: `blit(id, x, y, x + size, y + size, 0.0F, 1.0F, 0.0F, 1.0F)`.
 
 `Screen`:
 

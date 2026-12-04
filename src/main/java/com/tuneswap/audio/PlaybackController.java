@@ -355,8 +355,10 @@ public final class PlaybackController {
 			if (session == null || !session.hasContent()) {
 				return new NowPlaying(null, "", "", "", null, null, "system", false, "tuneswap.hint.system_idle");
 			}
+			// The sidecar only reports a position sample; extrapolate it so the HUD progress
+			// keeps moving between polls (PLAN §5.14.3).
 			return new NowPlaying(null, session.title(), session.artist(), session.album(),
-					session.durationSec(), session.positionSec(), "system", session.playing(), null);
+					session.durationSec(), session.currentPositionSec(), "system", session.playing(), null);
 		}
 
 		if (current == null) {

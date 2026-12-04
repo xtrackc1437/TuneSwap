@@ -2,8 +2,8 @@
 
 > 依据：`PLAN.md` v1.4（M0–M11，第一阶段）
 > 日期：2026-12-04
-> 代码提交：`8e386a3`（初始实现）+ 本报告所在提交
-> 结论：**第一阶段代码全部落地，`./gradlew build` 通过；未进行任何客户端启动测试（按要求留给人工）。**
+> 代码提交：`8e386a3`（初始实现）+ 后续提交（环境对齐、SYSTEM 崩溃修复，见 §11）
+> 结论：**第一阶段代码全部落地，`./gradlew build` 通过；客户端已由人工启动过一轮，SYSTEM 模式崩溃已定位并修复（§11）。**
 
 ---
 
@@ -16,7 +16,7 @@
 | 资源 | 2 份语言文件、1 份元数据表（92 条）、2 份 sidecar 脚本、mixin 配置、fabric.mod.json |
 | 依赖打包 | `META-INF/jars/jlayer-1.0.1.jar`（jar-in-jar，LGPL 可替换） |
 | 静态校验 | 6 个 mixin / 8 个目标成员 **全部存在**（`tools/verify_mixins.py`）；语言键 60/60 双语对齐，代码引用的 38 个键无缺失 |
-| 未验证 | 一切**运行期**行为（mixin 注入、GUI、HUD、SDL 对话框、SMTC sidecar）——需人工启动客户端 |
+| 未验证 | 运行期表现：GUI/HUD 排版、SDL 对话框、`scale != 1.0` 矩阵、切歌刷新等——需人工确认（SYSTEM 崩溃已修，§11） |
 | 测试环境 | 已按 `OffWhitelist` 对齐：华为云 Gradle 镜像 + BMCLAPI + JDK 固定；`configureClientLaunch` 通过，26.3 资源（478 MB）已下载；`runClient` 就绪**但未启动** |
 
 ---
@@ -220,8 +220,9 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 1. **Mixin 运行期注入**：6 个 mixin 的 8 个目标成员已用 `javap` 逐个确认存在，但 26.x 无映射层，
    `method` 名称/描述符匹配、`@Accessor` 字段名只能在运行期验证。若启动崩溃，第一现场看
    `logs/latest.log` 里的 `Mixin apply failed`。
-2. **SMTC sidecar**：`.ps1` 依赖 `Add-Type` 的 WinRT 投影，本会话工具策略仍禁止执行，**完全未跑通**；
-   `.py` 需用户自行 `pip install winrt-*`。失败时 SYSTEM 显示"不可用"，不影响其它功能。
+2. ~~**SMTC sidecar**~~ → **已由人工测试证实可用**（§11）：`powershell ... -File smtc-bridge.ps1`
+   成功启动并回传了真实的媒体会话（曲名/歌手，无专辑）。第一阶段担心的 `Add-Type` 拦截只影响
+   当时的自动会话，不影响游戏内运行。
 3. **SDL3 目录对话框**：`SDL_ShowOpenFolderDialog` 签名与回调已按 javap 对齐，但回调线程、
    `char**` 解析、`SDL_free` 时机均未实测。
 
@@ -229,8 +230,9 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 
 4. **GUI 歌单编辑**：仅支持浏览与载入；新建/重命名/复制/删除/上下移/拖拽未在界面内提供
    （命令 `playlist save|load|export|import` 可用）。计划 M6 的"全功能 GUI"未达成。
-5. **HUD 缩放**：`scale != 1.0` 时使用 `pose().pushMatrix()/scale()`，`Matrix3x2fStack` 在 26.3
-   的坐标语义未经运行期确认，可能出现偏移。
+5. **HUD 缩放**：原实现把 `width/height` 除以 `scale` 再整体 `scale`，卡片视觉尺寸恒定而 44 px 封面、
+   11 px 行距不变 —— `scale=1.5` 时封面会溢出卡片。已改为「按缩放后尺寸定位 + 逻辑坐标绘制」，
+   `scale=1.0` 路径未变；`Matrix3x2fStack` 的坐标语义仍待肉眼确认。
 6. **进度估算**：被 duck/暂停的时段仍计入，长曲目会出现"进度条提前走完"。
 7. **SYSTEM 与点歌互斥**：进入 SYSTEM 会 `killAllMusic()`，但 GUI 里曲库按钮的视觉置灰未做，
    点击后会被模式切换覆盖。
@@ -246,7 +248,7 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 
 1. 启动客户端，先看 6 个 mixin 是否 apply；再依次走：曲库列表 → 点播 → 弹窗文案 → 音量滑杆 →
    唱片机优先级 → HUD 三形态 → 文件夹扫描 → OGG/WAV/MP3 播放。
-2. SMTC 探针（正常权限的 PS 环境）跑通后再验证 SYSTEM 全链路。
+2. SYSTEM 全链路：切到 SYSTEM 后确认 HUD 不再崩、封面能画出、切歌时文案刷新（§11 已修两处）。
 3. GUI 歌单编辑补齐后再宣称 M6 完成。
 
 ---
@@ -278,9 +280,86 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 | G11 HUD | `NowPlayingHud` 三形态四角 | 待验 |
 | G12 队列 + 歌单 | `QueueState` / `PlaylistStore` / `PlaylistIO` | 待验（GUI 编辑不全） |
 | G13 元数据 | 92 条数据 + 回退链 | 待验 |
-| G14 系统正在播放 | `SystemMediaService` + sidecar | **脚本未实测** |
+| G14 系统正在播放 | `SystemMediaService` + sidecar | **侧车已实测启动并回传媒体信息**；HUD 崩溃已修（§11） |
 | G15 本地文件夹歌单 | 扫描 + 标签 + 解码 + `SoundBufferLibraryMixin` 供流 | 待验（链路已闭合） |
 
 ---
 
-*报告结束。所有"待验"项均需人工启动客户端；编译与静态校验部分已全部完成并通过。*
+## 11. 人工测试第一轮：SYSTEM 模式崩溃（已修复）
+
+### 11.1 现象
+
+`run/crash-reports/crash-2026-12-04_21.42.01-client.txt`：
+
+```
+Description: Render Frame
+java.lang.NullPointerException: Cannot invoke "String.isBlank()" because the return value of
+        "com.tuneswap.audio.NowPlaying.album()" is null
+    at com.tuneswap.hud.NowPlayingHud.subtitle(NowPlayingHud.java:194)
+    at com.tuneswap.hud.NowPlayingHud.draw(NowPlayingHud.java:155)
+    at com.tuneswap.hud.NowPlayingHud.extractRenderState(NowPlayingHud.java:88)
+    at net.minecraft.client.gui.Hud.extractDeferredSubtitles(Hud.java:284)
+```
+
+时间线（`run/logs/latest.log`）：21:44:56 侧车启动 → 21:44:59 第一次渲染就崩，仅 3 秒。
+也就是说**第一帧带专辑封面的 HUD 就把游戏打崩了**，玩家没看到任何画面。
+
+### 11.2 根因
+
+`SystemSession` 用 `null` 表示"该字段 OS 没提供"（`SystemMediaService#optString` 把缺失与空白一律归一为 `null`），
+`PlaybackController#snapshot()` 又把 `session.album()` 原样塞进 `NowPlaying`；而 `NowPlaying` 是普通 record，
+没有任何空值约束 —— HUD / GUI / toast 三处都直接 `album().isBlank()`。
+SMTC 会话普遍不带专辑名，所以**只要系统里有歌在放，进 SYSTEM 模式必崩**，与歌曲无关。
+
+顺带解释了为什么第一轮自测没抓到：编译期没有空值检查，静态扫描也只看了"成员是否存在"。
+
+### 11.3 修复
+
+| 文件 | 改动 | 理由 |
+|---|---|---|
+| `audio/NowPlaying.java` | 增加紧凑构造器，把 `title/artist/album/origin` 的 `null` 归一为 `""`（`hint` 仍允许 `null`，它的语义就是"无提示"） | 一处收口，HUD / GUI / `displayLine()` 全部受益；`SystemSession` 保持原样代表"OS 原始数据"，由 UI 边界做归一 |
+| `audio/PlaybackController.java` | SYSTEM 分支改用 `session.currentPositionSec()` | 原代码直接用采样值，进度条在两次轮询之间是死的；该 record 方法本就是为插值准备的（PLAN §5.14.3） |
+| `hud/NowPlayingHud.java` | 封面 `blit` 调用改为 `(x, y, x+size, y+size, 0F, 1F, 0F, 1F)` | 见 11.4，原参数两处都错 |
+| `hud/NowPlayingHud.java` | `scale != 1` 时按缩放后尺寸定位、按逻辑坐标绘制（不再把 `width/height` 除以 scale） | 原写法在 `scale=1.5` 下封面会溢出卡片；`scale=1.0` 行为不变 |
+
+### 11.4 顺带发现的封面绘制 BUG（同一路径，此前从未真正执行过）
+
+`GuiGraphicsExtractor.blit` 的真实签名由 class 文件的 `MethodParameters` 证实为：
+
+```
+blit(Identifier location, int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1)
+```
+
+即**绝对终点坐标** + **归一化 (0..1) 的 u/v**，顺序还是 `(u0,u1,v0,v1)`。
+`LoomScreen` 的调用点（`blit(atlas, 0, 0, 5, 10, u0, u1, v0, v1)`）与
+`blitSprite` 内部走 `TextureAtlasSprite.getU0/getU1/getV0/getV1` 都印证了这一点。
+
+原代码传的是 `blit(texture, x, y, size, size, 0F, 0F, 64F, 64F)`：
+
+- 第三/四个参数被当成"宽高"，实际是 `x1/y1`。默认锚点在右上角时 `x ≈ 宽度-222`，
+  于是 `x1 = 44 < x0` —— 矩形反向；
+- u/v 传 `0,0,64,64`，而 `u1 = u0 = 0`，采样退化为一条边 → 整块纯色。
+
+结论：**CARD 形态的封面从来没有正确显示过**（反正是被 try/catch 兜住的，不崩，所以更隐蔽）。
+这条属于运行期才能发现的坐标系错误，已在 `docs/api-26.3.md` 补记签名。
+
+### 11.5 本次实际执行的验证
+
+| # | 检查 | 命令 | 结果 |
+|---|---|---|---|
+| 1 | 构建 | `./gradlew build` | `BUILD SUCCESSFUL`，`tuneswap-0.1.0.jar` 298 002 B |
+| 2 | 规范化进入字节码 | `javap -c com/tuneswap/audio/NowPlaying.class` | 构造器内 4 次 `orEmpty` 后再 `putfield` |
+| 3 | **运行时复现原崩溃表达式** | 独立 `Probe`（classpath = 编译产物 + client.jar） | `new NowPlaying(null,"绿光",null,null,…, "system", …)` → `album=[]`、`album.isBlank=true`，**不再抛 NPE**，`PROBE OK` |
+
+第 3 项用的是真实编译产物而非复刻代码：`NowPlaying` 只依赖 `TrackKey`，可以脱离游戏直接实例化，
+因此这次的"崩在第 194 行"的表达式是被真正执行验证过的，不是靠读代码推断。
+
+### 11.6 仍然只能人工确认的
+
+- HUD 三形态的实际排版、封面是否"看起来对"（我只能证明参数语义正确，看不到像素）；
+- 侧车在切歌瞬间的文案刷新、`duck` 与 SYSTEM 的交互；
+- 上一轮已列出的 mixin 注入、SDL 对话框、`scale != 1.0` 的矩阵语义。
+
+---
+
+*报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

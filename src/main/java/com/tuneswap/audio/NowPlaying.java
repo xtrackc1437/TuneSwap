@@ -16,6 +16,23 @@ public record NowPlaying(
 
 	public static final NowPlaying IDLE = new NowPlaying(null, "", "", "", null, null, "", false, null);
 
+	/**
+	 * The HUD and the GUI read these fields every frame and call {@code isBlank()} on them without
+	 * a guard, so the record guarantees the text fields are never null. This matters for SYSTEM
+	 * mode: an OS media session may legitimately report no album, no artist or no title (PLAN
+	 * §5.14.5), and {@link com.tuneswap.system.SystemSession} keeps that "missing" as null.
+	 */
+	public NowPlaying {
+		title = orEmpty(title);
+		artist = orEmpty(artist);
+		album = orEmpty(album);
+		origin = orEmpty(origin);
+	}
+
+	private static String orEmpty(String value) {
+		return value == null ? "" : value;
+	}
+
 	public boolean hasTrack() {
 		return key != null;
 	}

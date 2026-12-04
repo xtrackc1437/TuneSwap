@@ -105,19 +105,23 @@ public final class NowPlayingHud implements HudElement {
 		int screenHeight = graphics.guiHeight();
 		boolean right = config.anchor == null || config.anchor.toUpperCase(Locale.ROOT).endsWith("RIGHT");
 		boolean bottom = config.anchor != null && config.anchor.toUpperCase(Locale.ROOT).startsWith("BOTTOM");
-		int x = right ? screenWidth - width - config.offset_x : config.offset_x;
-		int y = bottom ? screenHeight - height - config.offset_y : config.offset_y;
 
-		float scale = config.scale;
+		float scale = config.scale > 0.0F ? config.scale : 1.0F;
 		boolean scaled = Math.abs(scale - 1.0F) > 0.001F;
+		// Anchor with the *scaled* footprint, then draw in logical units: every offset below stays
+		// valid at any scale. Dividing the box instead would keep the card at a fixed pixel size
+		// while the 44 px cover art and the 11 px text steps would overflow it.
+		int footprintWidth = scaled ? Math.round(width * scale) : width;
+		int footprintHeight = scaled ? Math.round(height * scale) : height;
+		int x = right ? screenWidth - footprintWidth - config.offset_x : config.offset_x;
+		int y = bottom ? screenHeight - footprintHeight - config.offset_y : config.offset_y;
+
 		if (scaled) {
 			graphics.pose().pushMatrix();
 			graphics.pose().translate(x, y);
 			graphics.pose().scale(scale, scale);
 			x = 0;
 			y = 0;
-			width = Math.round(width / scale);
-			height = Math.round(height / scale);
 		}
 
 		int background = argb(0.55F * alpha, 0x00, 0x00, 0x00);
@@ -216,7 +220,9 @@ public final class NowPlayingHud implements HudElement {
 		Identifier texture = covers.textureFor(info);
 		if (texture != null) {
 			try {
-				graphics.blit(texture, x, y, size, size, 0.0F, 0.0F, 64.0F, 64.0F);
+				// blit(Identifier, x0, y0, x1, y1, u0, u1, v0, v1): absolute corners and
+				// normalised (0..1) texture coordinates - see docs/api-26.3.md §blit
+				graphics.blit(texture, x, y, x + size, y + size, 0.0F, 1.0F, 0.0F, 1.0F);
 				return;
 			} catch (Exception ignored) {
 				// fall through to the placeholder

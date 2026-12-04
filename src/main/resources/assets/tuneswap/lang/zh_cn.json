@@ -88,5 +88,6 @@
 	"tuneswap.folder.empty": "这里没有子文件夹，也可以直接使用当前文件夹。",
 	"tuneswap.command.queued": "已从「%s」载入 %s 首",
 	"tuneswap.command.empty_category": "「%s」里还没有曲目",
-	"tuneswap.local.scan_done": "已扫描 %s 首"
+	"tuneswap.local.scan_done": "已扫描 %s 首",
+	"tuneswap.header.selected": "（已选 %s 首）"
 }

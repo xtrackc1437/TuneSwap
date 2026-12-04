@@ -57,7 +57,12 @@ public final class TuneSwapScreen extends Screen {
 	private String selectedCategory = MusicLibrary.CATEGORY_ALL;
 	private String search = "";
 	private int scroll;
-	private int selectedRow = -1;
+	/** Row indices, ascending as inserted; multi-select via Ctrl / Shift. */
+	private final java.util.LinkedHashSet<Integer> selection = new java.util.LinkedHashSet<>();
+	/** Anchor row for Shift-range and for "play from here". -1 when nothing is selected. */
+	private int cursor = -1;
+	/** Set when a click swapped the row list under the cursor (opening a playlist). */
+	private boolean swallowNextDoubleClick;
 	private String selectedPlaylist;
 	/** Cheap fingerprint of the local scan, so the list refreshes when the worker finishes. */
 	private int localRowsSignature = -1;
@@ -104,7 +109,7 @@ public final class TuneSwapScreen extends Screen {
 		searchBox.setResponder(value -> {
 			search = value == null ? "" : value;
 			scroll = 0;
-			selectedRow = -1;
+			clearSelection();
 		});
 		addRenderableWidget(searchBox);
 
@@ -116,7 +121,11 @@ public final class TuneSwapScreen extends Screen {
 	private void switchView(View newView) {
 		view = newView;
 		scroll = 0;
-		selectedRow = -1;
+		clearSelection();
+		if (newView == View.PLAYLISTS) {
+			// clicking the tab again leaves an opened playlist, back to the playlist list
+			selectedPlaylist = null;
+		}
 		rebuildRows();
 	}
 
@@ -164,10 +173,7 @@ public final class TuneSwapScreen extends Screen {
 
 		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.play"), b -> {
 			PlaybackController controller = TuneSwapClient.CONTROLLER;
-			Row row = selectedRow >= 0 && selectedRow < rows.size() ? rows.get(selectedRow) : null;
-			if (row != null && row.playable()) {
-				playFromRows(row);
-			} else if (controller.mode() != com.tuneswap.audio.PlaybackMode.LOCKED) {
+			if (!playSelection() && controller.mode() != com.tuneswap.audio.PlaybackMode.LOCKED) {
 				controller.toggleLocked();
 			}
 		}).bounds(x, y, buttonWidth, 18).build());
@@ -279,37 +285,106 @@ public final class TuneSwapScreen extends Screen {
 	private void selectCategory(String id) {
 		selectedCategory = id;
 		scroll = 0;
-		selectedRow = -1;
+		clearSelection();
 		TuneSwapClient.CONFIG.ui.last_category = id;
 		TuneSwapClient.CONFIG.save();
 		rebuildRows();
 	}
 
+	// ------------------------------------------------------------------ selection
+
 	/**
-	 * Plays the clicked row and enqueues the rest of the visible list behind it. Queueing matters:
-	 * a track that is not in the queue is treated as "finished" by the controller on the first tick
-	 * where the sound engine reports it idle.
+	 * Single click selects (Ctrl toggles, Shift extends), double click plays exactly that row - even
+	 * when several rows are selected. The footer Play button is what turns a multi-selection into a
+	 * queue, so a double click can never accidentally enqueue the whole visible list.
 	 */
-	private void playFromRows(Row row) {
+	private boolean isSelected(int index) {
+		return selection.contains(index);
+	}
+
+	private void clearSelection() {
+		selection.clear();
+		cursor = -1;
+	}
+
+	private void selectOnly(int index) {
+		selection.clear();
+		selection.add(index);
+		cursor = index;
+	}
+
+	private void toggleSelection(int index) {
+		if (!selection.remove(index)) {
+			selection.add(index);
+		}
+		cursor = index;
+	}
+
+	private void extendSelection(int index) {
+		int anchor = cursor >= 0 && cursor < rows.size() ? cursor : index;
+		int from = Math.min(anchor, index);
+		int to = Math.max(anchor, index);
+		selection.clear();
+		for (int i = from; i <= to; i++) {
+			selection.add(i);
+		}
+	}
+
+	/** Selected rows in list order, skipping rows that can no longer be played. */
+	private List<Row> selectedRows() {
+		List<Row> result = new ArrayList<>();
+		for (Integer index : selection) {
+			if (index >= 0 && index < rows.size()) {
+				Row row = rows.get(index);
+				if (row.key() != null && row.playable()) {
+					result.add(row);
+				}
+			}
+		}
+		return result;
+	}
+
+	private List<TrackKey> selectedKeys() {
 		List<TrackKey> keys = new ArrayList<>();
-		int playIndex = -1;
-		for (Row candidate : rows) {
-			if (candidate.key() == null || !candidate.playable()) {
-				continue;
-			}
-			if (candidate == row) {
-				playIndex = keys.size();
-			}
-			keys.add(candidate.key());
+		for (Row row : selectedRows()) {
+			keys.add(row.key());
 		}
-		if (playIndex >= 0) {
-			selectedRow = rows.indexOf(row);
-			TuneSwap.LOG.info("GUI play: '{}' ({} of {} queued)", row.title(), playIndex + 1, keys.size());
-			TuneSwapClient.CONTROLLER.playListFrom(keys, playIndex);
-		} else {
-			TuneSwap.LOG.info("GUI play: '{}' (single track)", row.title());
-			TuneSwapClient.CONTROLLER.playTrack(row.key());
+		return keys;
+	}
+
+	/**
+	 * Plays the selection: one track plays alone, several become a queue starting at the cursor.
+	 * @return false when there is nothing playable selected
+	 */
+	private boolean playSelection() {
+		List<Row> selected = selectedRows();
+		if (selected.isEmpty()) {
+			return false;
 		}
+		if (selected.size() == 1) {
+			playRow(selected.get(0));
+			return true;
+		}
+		List<TrackKey> keys = selectedKeys();
+		int index = 0;
+		if (cursor >= 0 && cursor < rows.size() && rows.get(cursor).key() != null) {
+			int found = keys.indexOf(rows.get(cursor).key());
+			if (found >= 0) {
+				index = found;
+			}
+		}
+		TuneSwap.LOG.info("GUI play: {} selected tracks from #{}", keys.size(), index + 1);
+		TuneSwapClient.CONTROLLER.playListFrom(keys, index);
+		return true;
+	}
+
+	/** Double click: exactly one track, replacing whatever was queued. */
+	private void playRow(Row row) {
+		if (row == null || row.key() == null || !row.playable()) {
+			return;
+		}
+		TuneSwap.LOG.info("GUI play: '{}' (single track)", row.title());
+		TuneSwapClient.CONTROLLER.playTrack(row.key());
 	}
 
 	// ------------------------------------------------------------------ rows
@@ -320,6 +395,11 @@ public final class TuneSwapScreen extends Screen {
 			case LIBRARY -> buildLibraryRows();
 			case QUEUE -> buildQueueRows();
 			case PLAYLISTS -> buildPlaylistRows();
+		}
+		// Rows can disappear (search, category change); drop indices that no longer exist.
+		selection.removeIf(index -> index < 0 || index >= rows.size());
+		if (!selection.contains(cursor)) {
+			cursor = selection.isEmpty() ? -1 : selection.iterator().next();
 		}
 	}
 
@@ -451,6 +531,9 @@ public final class TuneSwapScreen extends Screen {
 			case QUEUE -> Component.translatable("tuneswap.header.queue", rows.size()).getString();
 			case PLAYLISTS -> Component.translatable("tuneswap.header.playlists", rows.size()).getString();
 		};
+		if (selection.size() > 1) {
+			subtitle = subtitle + "  " + Component.translatable("tuneswap.header.selected", selection.size()).getString();
+		}
 		graphics.text(this.font, subtitle, listX + 4, HEADER_HEIGHT - 10, 0xFFA0A0A0);
 
 		NowPlaying info = TuneSwapClient.CONTROLLER.snapshot();
@@ -481,10 +564,14 @@ public final class TuneSwapScreen extends Screen {
 			Row row = rows.get(index);
 			int rowY = listY + i * ROW_HEIGHT;
 			boolean hovered = mouseX >= listX && mouseX <= listX + listWidth && mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
-			boolean selected = index == selectedRow;
+			boolean selected = isSelected(index);
 
 			if (selected) {
 				graphics.fill(listX, rowY, listX + listWidth, rowY + ROW_HEIGHT, 0x50407090);
+				// the cursor is the anchor Shift ranges and "play from here" use
+				if (index == cursor) {
+					graphics.fill(listX, rowY, listX + 2, rowY + ROW_HEIGHT, 0xFF7FD4FF);
+				}
 			} else if (hovered) {
 				graphics.fill(listX, rowY, listX + listWidth, rowY + ROW_HEIGHT, 0x30FFFFFF);
 			} else if ((i & 1) == 1) {
@@ -557,59 +644,80 @@ public final class TuneSwapScreen extends Screen {
 		if (index < 0 || index >= rows.size()) {
 			return false;
 		}
-		selectedRow = index;
 		Row row = rows.get(index);
 
+		// Opening a playlist replaces the row list, so the second press of a fast double click
+		// would otherwise land on whatever track now sits at that index and start playing it.
+		if (doubleClick && swallowNextDoubleClick) {
+			swallowNextDoubleClick = false;
+			return true;
+		}
+		swallowNextDoubleClick = false;
+
 		if (view == View.PLAYLISTS && selectedPlaylist == null) {
+			selectOnly(index);
 			if (row.note() != null && row.note().startsWith("playlist:")) {
 				selectedPlaylist = row.note().substring("playlist:".length());
+				swallowNextDoubleClick = true;
 				rebuildRows();
 			}
 			return true;
 		}
 
 		if (button == MOUSE_RIGHT) {
-			// Right click = "put this row into a playlist" (PLAN §5.11).
-			if (row.key() != null && row.playable()) {
-				openAddToPlaylist(row);
+			// Right click = "put this into a playlist"; when the row is part of a multi-selection
+			// the whole selection goes, which is the only way to add several tracks at once.
+			if (row.key() == null || !row.playable()) {
+				return true;
 			}
+			if (!isSelected(index)) {
+				selectOnly(index);
+			}
+			openAddToPlaylist(selectedKeys());
 			return true;
 		}
 
-		if (row.playable() && row.key() != null) {
-			playFromRows(row);
-			rebuildRows();
-			return true;
-		}
-		if (!row.playable() && row.note() != null) {
-			if (this.minecraft != null && this.minecraft.player != null) {
+		if (doubleClick) {
+			// Plays exactly the double-clicked row, even with several rows selected (requested:
+			// the double click must never enqueue the rest of the selection). The selection is
+			// left alone here - the first press of the pair already updated it.
+			if (row.playable() && row.key() != null) {
+				playRow(row);
+			} else if (row.note() != null && this.minecraft != null && this.minecraft.player != null) {
 				this.minecraft.player.sendOverlayMessage(Component.translatable("tuneswap.local.unsupported.hint"));
 			}
 			return true;
 		}
+
+		// Single click only changes the selection.
+		if (event.hasShiftDown()) {
+			extendSelection(index);
+		} else if (event.hasControlDown()) {
+			toggleSelection(index);
+		} else {
+			selectOnly(index);
+		}
 		return true;
 	}
 
-	/** Adds the focused row (or the whole visible list) to a playlist. */
-	private void openAddToPlaylist(Row row) {
-		if (this.minecraft == null || row == null || row.key() == null) {
+	/** Opens the playlist picker for the given keys (already filtered to playable rows). */
+	private void openAddToPlaylist(List<TrackKey> keys) {
+		if (this.minecraft == null || keys == null || keys.isEmpty()) {
 			return;
 		}
-		List<TrackKey> keys = new ArrayList<>();
-		keys.add(row.key());
 		this.minecraft.gui.setScreen(new AddToPlaylistScreen(keys, this));
 	}
 
-	/** Used by the footer button: everything playable in the current view, or just the selection. */
+	/** Used by the footer button: the whole selection, or a hint when nothing is selected. */
 	private void openAddToPlaylistFromFooter() {
-		Row row = selectedRow >= 0 && selectedRow < rows.size() ? rows.get(selectedRow) : null;
-		if (row == null || row.key() == null || !row.playable()) {
+		List<TrackKey> keys = selectedKeys();
+		if (keys.isEmpty()) {
 			if (this.minecraft != null && this.minecraft.player != null) {
 				this.minecraft.player.sendOverlayMessage(Component.translatable("tuneswap.add_to_playlist.select_first"));
 			}
 			return;
 		}
-		openAddToPlaylist(row);
+		openAddToPlaylist(keys);
 	}
 
 	@Override

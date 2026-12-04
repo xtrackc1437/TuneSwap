@@ -6,7 +6,6 @@ import javax.sound.sampled.AudioFormat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 
 /**
  * Streams raw PCM data. Used for WAV (after the header) and for decoded MP3 frames.
@@ -37,9 +36,10 @@ public final class PcmAudioStream implements AudioStream {
 			total += read;
 		}
 		if (total <= 0) {
-			return ByteBuffer.allocate(0);
+			return AudioBuffers.empty();
 		}
-		return ByteBuffer.wrap(total == buffer.length ? buffer : Arrays.copyOf(buffer, total));
+		// Must be direct - OpenAL receives a raw pointer (see AudioBuffers).
+		return AudioBuffers.direct(buffer, total);
 	}
 
 	@Override

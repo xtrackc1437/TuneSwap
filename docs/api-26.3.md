@@ -65,6 +65,24 @@ music (`ifnonnull` right after `getSituationalMusic()`), so returning `null` is 
 | `JOrbisAudioStream` | `JOrbisAudioStream(InputStream)` — native OGG decoder |
 | `SoundEventListener` | `onPlaySound(SoundInstance, WeighedSoundEvents, float)` — play only, no stop callback |
 
+### 2.1 `AudioStream#read` must return a **direct** buffer
+
+`SoundEngine` hands the returned `ByteBuffer` to `Channel.pumpBuffers` →
+`SoundBuffer.getAlBuffer()` → `AL10.alBufferData(id, format, address, size)` — a raw native pointer.
+A heap buffer from `ByteBuffer.wrap(byte[])` has no address, so OpenAL dereferences garbage and the
+**JVM dies in native code** (no crash report, only `hs_err_pid*.log`):
+
+```
+# EXCEPTION_ACCESS_VIOLATION ... [OpenAL.dll+0x136c4b]
+j  org.lwjgl.openal.AL10.alBufferData(IILjava/nio/ByteBuffer;I)V
+j  com.mojang.blaze3d.audio.SoundBuffer.getAlBuffer()
+j  com.mojang.blaze3d.audio.Channel.pumpBuffers(I)V
+```
+
+Vanilla's own `ChunkedSampleByteBuf` (used by `FloatSampleSource#read`) allocates with
+`org.lwjgl.BufferUtils.createByteBuffer(int)`. Custom streams must do the same — see
+`com.tuneswap.local.audio.AudioBuffers`.
+
 ## 3. HUD / GUI
 
 ```java

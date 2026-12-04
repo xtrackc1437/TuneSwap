@@ -88,5 +88,6 @@
 	"tuneswap.folder.empty": "No sub-folders here - you can still use this folder.",
 	"tuneswap.command.queued": "Queued %s track(s) from '%s'",
 	"tuneswap.command.empty_category": "'%s' has no tracks yet",
-	"tuneswap.local.scan_done": "Scanned %s track(s)"
+	"tuneswap.local.scan_done": "Scanned %s track(s)",
+	"tuneswap.header.selected": "(%s selected)"
 }

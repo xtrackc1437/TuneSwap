@@ -11,7 +11,6 @@ import javax.sound.sampled.AudioFormat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 
 /**
  * Streaming MP3 decoder built on JLayer (LGPL-2.1, shipped as a nested jar). Frames are decoded on
@@ -57,9 +56,10 @@ public final class Mp3AudioStream implements AudioStream {
 		}
 
 		if (total <= 0) {
-			return ByteBuffer.allocate(0);
+			return AudioBuffers.empty();
 		}
-		return ByteBuffer.wrap(total == requested ? out : Arrays.copyOf(out, total));
+		// Must be direct - OpenAL receives a raw pointer (see AudioBuffers).
+		return AudioBuffers.direct(out, total);
 	}
 
 	@Override

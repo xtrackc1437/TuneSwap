@@ -758,4 +758,90 @@ java -cp "<loom 导出的完整类路径>" HudProbe
 
 ---
 
+## 16. 选完文件夹后 JVM 崩溃 + 列表交互改为双击播放
+
+### 16.1 `EXCEPTION_ACCESS_VIOLATION` in OpenAL.dll（原生崩溃）
+
+崩在原生层，所以没有 crash-report，只有 `run/hs_err_pid39848.log`：
+
+```
+# EXCEPTION_ACCESS_VIOLATION ... [OpenAL.dll+0x136c4b]
+Current thread: JavaThread "Sound engine" daemon
+J  org.lwjgl.openal.AL10.alBufferData(IILjava/nio/ByteBuffer;I)V
+J  com.mojang.blaze3d.audio.SoundBuffer.getAlBuffer()
+J  com.mojang.blaze3d.audio.Channel.pumpBuffers(I)V
+J  com.mojang.blaze3d.audio.Channel.attachBufferStream(AudioStream)
+```
+
+`siginfo` 里 `RDX=0x10`，也就是传给 `alBufferData` 的数据指针是 0x10 —— OpenAL 拿着一个无效
+地址去读，直接 AV。
+
+根因在本地音频流：`PcmAudioStream.read` / `Mp3AudioStream.read` 都用
+`ByteBuffer.wrap(byte[])` 返回**堆缓冲区**。`alBufferData` 需要的是**原生地址**，堆缓冲区没有，
+LWJGL 3.4 的 FFM 绑定照样把 segment 地址递下去，于是 OpenAL 读野指针。
+
+对照原版：`FloatSampleSource#read` 用的是 `ChunkedSampleByteBuf`，而它的构造函数里写得很清楚 ——
+`org.lwjgl.BufferUtils.createByteBuffer(int)`（**direct**）。所以：
+
+* 新增 `com.tuneswap.local.audio.AudioBuffers`：`direct(byte[], int)` / `empty()`，
+  内部用 `BufferUtils.createByteBuffer`；
+* `PcmAudioStream`（WAV / 解码后的 MP3 帧）与 `Mp3AudioStream` 全部改为返回直接缓冲区，
+  EOF 也返回 direct 的 0 长度缓冲。
+
+**验证**（不需要启动游戏，也不需要放声音）：
+
+```
+java -cp "<loom 导出类路径>" StreamProbe
+  data: direct=true remaining=1024
+  eof : direct=true remaining=0
+  PROBE OK
+```
+
+修复前这两个 `direct` 都是 `false`。注意原生崩溃无法靠编译期发现，这类"喂给 native 的缓冲区"
+只能靠对照原版实现 + 单点探针来确认。
+
+### 16.2 列表交互：单击选中（可多选），双击播放
+
+按要求改成：
+
+| 操作 | 行为 |
+|---|---|
+| 单击 | 选中该行（替换原选择） |
+| Ctrl + 单击 | 加入 / 移出选择 |
+| Shift + 单击 | 从锚点连选到该行 |
+| 双击 | **只播放被双击的那一条**，即使当前选中了多条 |
+| 右键 | 把该行（若在选区内则是整个选区）加入歌单 |
+| 底部 `播放` | 选中 1 条 = 播这一条；选中多条 = 以锚点行为起点装进队列 |
+| 底部 `加入歌单` | 整个选区 |
+
+实现要点：
+
+* 选中状态是 `LinkedHashSet<Integer>`（行下标）+ `cursor`（Shift 锚点 / "从这里播"），
+  换分类、换页签、改搜索词时清空；`rebuildRows()` 之后会丢弃越界下标；
+* 双击用原版 `Screen#mouseClicked(event, boolean doubleClick)` 的第二个参数，不再自己算时间；
+* 播放逻辑拆成 `playRow(row)`（单曲，`playTrack`）与 `playSelection()`（选区，`playListFrom`），
+  删掉了原来"双击即把整个可见列表装进队列"的 `playFromRows`；
+* 表头在选中多行时显示"已选 N 首"，锚点行左侧画一条强调色竖条；
+* 歌单行是"点一下就进歌单"，为避免快速双击把进入歌单后的第二下当成播放，用一个
+  `swallowNextDoubleClick` 标记吃掉那一次；再点一次「歌单」页签可回到歌单列表。
+
+### 16.3 本轮验证
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL`，`tuneswap-0.1.0.jar` 316 947 B |
+| 2 | 音频缓冲区 | `StreamProbe`：数据与 EOF 均为 `direct=true` |
+| 3 | 旧代码清理 | `grep selectedRow|playFromRows` 无残留 |
+| 4 | 语言键 | 中英各 91 键一致 |
+| 5 | mixin | 未改动，6/6 仍通过 |
+
+### 16.4 仍需人工确认
+
+* 选完文件夹后是否**不再崩溃**，并且扫描结束会提示「已扫描 N 首」；
+* OGG / MP3 / WAV 三种格式各自能否出声（三者走同一条缓冲区修复，但解码器不同）；
+* 多选后双击是否只播一条、底部「播放」是否把选区装进队列；
+* Ctrl / Shift 多选的观感，以及表头「已选 N 首」。
+
+---
+
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

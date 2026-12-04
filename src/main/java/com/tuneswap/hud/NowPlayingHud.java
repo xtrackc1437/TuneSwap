@@ -30,8 +30,27 @@ public final class NowPlayingHud implements HudElement {
 
 	private final CoverArtProvider covers = new CoverArtProvider();
 
-	/** Vanilla tracks get the jukebox block icon; it is reused across frames, so build it once. */
-	private static final ItemStack JUKEBOX = new ItemStack(Items.JUKEBOX);
+	/**
+	 * Vanilla tracks get the jukebox block icon. The stack is built lazily: constructing an
+	 * {@link ItemStack} requires the item's data components to be bound, and they are not yet
+	 * bound when the client entrypoint runs (that is a hard crash at startup:
+	 * {@code NullPointerException: Components not bound yet} from {@code Holder.Reference}). By
+	 * the time a HUD element is drawn the registries are up, so first use is safe.
+	 */
+	private ItemStack jukeboxStack;
+	private boolean jukeboxBroken;
+
+	private ItemStack jukebox() {
+		if (jukeboxStack == null && !jukeboxBroken) {
+			try {
+				jukeboxStack = new ItemStack(Items.JUKEBOX);
+			} catch (Exception e) {
+				jukeboxBroken = true;
+				TuneSwap.LOG.warn("Cannot create the jukebox icon stack", e);
+			}
+		}
+		return jukeboxStack;
+	}
 
 	private String lastKey = "";
 	private String lastConfigSignature = "";
@@ -250,8 +269,10 @@ public final class NowPlayingHud implements HudElement {
 		// is the source" far better than the abstract equaliser glyph it used to fall back to.
 		if (info.key() != null && info.key().isVanilla()) {
 			covers.release();
-			drawJukebox(graphics, x, y, size);
-			return;
+			if (drawJukebox(graphics, x, y, size)) {
+				return;
+			}
+			// fall through to the placeholder when the icon cannot be built
 		}
 
 		Identifier texture = covers.textureFor(info);
@@ -276,16 +297,23 @@ public final class NowPlayingHud implements HudElement {
 		graphics.fill(startX + (barWidth + gap) * 2, baseY - 6, startX + (barWidth + gap) * 2 + barWidth, baseY, barColor);
 	}
 
-	/** Draws a 16x16 item icon scaled into a {@code size} square. */
-	private void drawJukebox(GuiGraphicsExtractor graphics, int x, int y, int size) {
+	/** Draws a 16x16 item icon scaled into a {@code size} square. Returns false if it cannot. */
+	private boolean drawJukebox(GuiGraphicsExtractor graphics, int x, int y, int size) {
+		ItemStack stack = jukebox();
+		if (stack == null) {
+			return false;
+		}
 		try {
 			graphics.pose().pushMatrix();
 			graphics.pose().translate(x, y);
 			graphics.pose().scale(size / 16.0F, size / 16.0F);
-			graphics.item(JUKEBOX, 0, 0);
+			graphics.item(stack, 0, 0);
 			graphics.pose().popMatrix();
+			return true;
 		} catch (Exception e) {
-			TuneSwap.LOG.debug("Cannot render the jukebox icon", e);
+			jukeboxBroken = true;
+			TuneSwap.LOG.warn("Cannot render the jukebox icon", e);
+			return false;
 		}
 	}
 

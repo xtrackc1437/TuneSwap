@@ -132,6 +132,11 @@ in-world dim gradient.
 
 ## 4. Registry / metadata
 
+* **Never touch registry-bound objects from `onInitializeClient`.** The entrypoint runs from
+  `Minecraft.<init>` *before* the item data components are bound, so even
+  `new ItemStack(Items.JUKEBOX)` in a static initializer kills startup with
+  `NullPointerException: Components not bound yet` at `Holder$Reference#components`. Build stacks
+  lazily on first use (HUD draw), never in `<clinit>` / mod init.
 * `Registries.JUKEBOX_SONG` → `Registry<JukeboxSong>` via `minecraft.level.registryAccess().lookupOrThrow(...)`;
 * `JukeboxSong(Holder<SoundEvent>, Component description, float lengthInSeconds, int comparatorOutput)`;
 * `Identifier.toShortLanguageKey()` → `music.game.calm1`; `assets/minecraft/lang/en_us.json` ships **70** `music.*` keys and **22** `jukebox_song.*` keys, all formatted `Artist - Title`.

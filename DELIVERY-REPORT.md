@@ -721,4 +721,41 @@ entriesFor("local")= 仅本地文件
 
 ---
 
+## 15. 启动崩溃：`Components not bound yet`（第四轮回归，已修）
+
+第四轮把「HUD 封面画唱片机」实现在了静态字段里：
+
+```java
+private static final ItemStack JUKEBOX = new ItemStack(Items.JUKEBOX);
+```
+
+`NowPlayingHud` 是在 `TuneSwapClient#onInitializeClient` 里 `new` 的，而 Fabric 的 `client`
+入口点由 `Minecraft.<init>` 调用 —— 那时**物品的数据组件还没绑定**：
+
+```
+Caused by: java.lang.NullPointerException: Components not bound yet
+    at net.minecraft.core.Holder$Reference.components(Holder.java:285)
+    at net.minecraft.world.item.ItemStack.<init>(ItemStack.java:266)
+    at com.tuneswap.hud.NowPlayingHud.<clinit>(NowPlayingHud.java:34)
+```
+
+改成惰性创建：`jukeboxStack` 是实例字段，首次绘制时才 `new ItemStack(...)`，并且包了
+try/catch + `jukeboxBroken` 标记，万一失败就退回原来的占位图而不是再崩一次。
+
+**验证方式**（不需要启动游戏）：
+
+```
+java -cp "<loom 导出的完整类路径>" HudProbe
+  loaded: com.tuneswap.hud.NowPlayingHud
+  instantiated: true
+```
+
+在游戏外 `Class.forName` + `newInstance` 就能加载、实例化 —— 修复前这一步会抛
+`ExceptionInInitializerError`。`javap` 也确认该类已经没有 `<clinit>`。
+
+顺带做了一次全仓排查：唯一另一处注册表访问是 `JukeboxLibrary#rebuild` 里的
+`level.registryAccess()`，它被 `minecraft.level != null` 挡住，只在进世界后执行，安全。
+
+---
+
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

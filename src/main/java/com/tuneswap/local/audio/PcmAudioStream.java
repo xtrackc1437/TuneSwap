@@ -1,5 +1,6 @@
 package com.tuneswap.local.audio;
 
+import com.tuneswap.TuneSwap;
 import net.minecraft.client.sounds.AudioStream;
 
 import javax.sound.sampled.AudioFormat;
@@ -25,7 +26,18 @@ public final class PcmAudioStream implements AudioStream {
 	}
 
 	@Override
-	public ByteBuffer read(int size) throws IOException {
+	public ByteBuffer read(int size) {
+		try {
+			return readBytes(size);
+		} catch (IOException e) {
+			// The sound engine calls this from its own thread inside Channel#pumpBuffers; letting an
+			// IOException escape there breaks the channel for the rest of the session.
+			TuneSwap.LOG.debug("PCM read failed, treating as end of stream", e);
+			return AudioBuffers.empty();
+		}
+	}
+
+	private ByteBuffer readBytes(int size) throws IOException {
 		byte[] buffer = new byte[Math.max(1, size)];
 		int total = 0;
 		while (total < buffer.length) {

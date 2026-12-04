@@ -15,6 +15,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.MusicManager;
 import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.Music;
 import net.minecraft.sounds.SoundSource;
@@ -30,6 +31,12 @@ public final class PlaybackController {
 	private static final long START_GRACE_MS = 1000L;
 	/** How long a track may look idle before we call it dead even though the duration says otherwise. */
 	private static final long STALL_TIMEOUT_MS = 5000L;
+	/**
+	 * A dead sound engine (the old 24-bit WAV failure left every channel broken) used to make the
+	 * watchdog skip through the whole queue, one track every five seconds, with nothing audible.
+	 * After this many consecutive failures playback stops and says so.
+	 */
+	private static final int MAX_CONSECUTIVE_STALLS = 3;
 
 	private final VirtualTrackRegistry registry = new VirtualTrackRegistry();
 	private final QueueState queue = new QueueState();
@@ -45,6 +52,15 @@ public final class PlaybackController {
 	private float duckTarget = 1.0F;
 	private float duckCurrent = 1.0F;
 	private int revision;
+	private int consecutiveStalls;
+	/** Set by {@link #stop()}: the queue is parked, so the watchdog must not pull the next track. */
+	private boolean stopped;
+
+	/** One-entry caches for the per-frame reads from the HUD; reset whenever the track changes. */
+	private TrackKey cachedMetaKey;
+	private TrackMeta cachedMeta = TrackMeta.EMPTY;
+	private TrackKey cachedFallbackKey;
+	private String cachedFallback = "";
 
 	public QueueState queue() {
 		return queue;
@@ -133,6 +149,7 @@ public final class PlaybackController {
 
 	/** Plays one specific track right away (used by commands and single selections). */
 	public boolean playTrack(TrackKey key) {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
 		if (key == null) {
 			return false;
 		}
@@ -154,6 +171,7 @@ public final class PlaybackController {
 	 * enqueues the rest of the visible list instead of a one-off track.
 	 */
 	public boolean playListFrom(List<TrackKey> keys, int index) {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
 		if (keys == null || keys.isEmpty() || index < 0 || index >= keys.size()) {
 			return false;
 		}
@@ -182,6 +200,7 @@ public final class PlaybackController {
 
 	/** Loads a list of tracks into the queue and starts playing from the top. */
 	public boolean playQueueOf(List<TrackKey> keys, String originName) {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
 		if (keys == null || keys.isEmpty()) {
 			return false;
 		}
@@ -199,15 +218,31 @@ public final class PlaybackController {
 	}
 
 	public void stop() {
+		// Stop the channel we know about first: leaving a world may clear MusicManager's own
+		// reference before this runs, and a streaming sound outlives the level that started it -
+		// which is exactly how the BGM kept playing over the main menu.
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft != null && minecraft.getMusicManager() != null) {
+			SoundInstance instance = ((MusicManagerAccessor) minecraft.getMusicManager()).tuneswap$getCurrentMusic();
+			if (instance != null && minecraft.getSoundManager() != null) {
+				minecraft.getSoundManager().stop(instance);
+			}
+		}
 		killAllMusic();
+		stopped = true;
 		current = null;
 		currentMusic = null;
 		startedAtMs = 0L;
 		expectedEndMs = 0L;
+		lastActiveAtMs = 0L;
+		pausedByPriority = false;
+		cachedMetaKey = null;
+		cachedFallbackKey = null;
 		revision++;
 	}
 
 	public void next() {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
 		if (mode != PlaybackMode.LOCKED) {
 			return;
 		}
@@ -220,6 +255,7 @@ public final class PlaybackController {
 	}
 
 	public void previous() {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
 		if (mode != PlaybackMode.LOCKED) {
 			return;
 		}
@@ -247,6 +283,7 @@ public final class PlaybackController {
 	}
 
 	private void startTrack(TrackKey key) {
+		stopped = false;
 		Music music = registry.musicFor(key, TuneSwapClient.CONFIG.playback.min_delay_ticks,
 				TuneSwapClient.CONFIG.playback.max_delay_ticks, true);
 		if (music == null) {
@@ -273,6 +310,8 @@ public final class PlaybackController {
 		TuneSwap.LOG.info("Playback started: {} instance={} active={}",
 				key.asString(), resolved, activeNow);
 
+		cachedMetaKey = null;
+		cachedFallbackKey = null;
 		current = key;
 		currentMusic = music;
 		startedAtMs = System.currentTimeMillis();
@@ -297,7 +336,7 @@ public final class PlaybackController {
 
 		updateDuck();
 
-		if (mode != PlaybackMode.LOCKED) {
+		if (mode != PlaybackMode.LOCKED || stopped) {
 			return;
 		}
 
@@ -309,6 +348,7 @@ public final class PlaybackController {
 		long now = System.currentTimeMillis();
 		if (active) {
 			lastActiveAtMs = now;
+			consecutiveStalls = 0;
 			return;
 		}
 		long silentFor = now - lastActiveAtMs;
@@ -319,13 +359,36 @@ public final class PlaybackController {
 		// "Not active" only means "finished" when the metadata says the track should be over.
 		// Opening a stream (or the first few ticks after a click) also reports inactive.
 		boolean shouldStillBePlaying = expectedEndMs > 0L && now < expectedEndMs - 1000L;
-		if (shouldStillBePlaying && silentFor < STALL_TIMEOUT_MS) {
+		// A track that never became active even once also counts as a failure, even without a known
+		// duration - otherwise a queue of unplayable files is skipped through silently.
+		boolean neverStarted = startedAtMs > 0L && lastActiveAtMs == startedAtMs;
+		if ((shouldStillBePlaying || neverStarted) && silentFor < STALL_TIMEOUT_MS) {
 			return;
 		}
-		if (shouldStillBePlaying) {
+		if (shouldStillBePlaying || neverStarted) {
+			consecutiveStalls++;
 			TuneSwap.LOG.warn("Track {} went silent {} ms after start (expected {} ms): the sound engine "
 							+ "did not start it, advancing",
 					current == null ? "?" : current.asString(), now - startedAtMs, expectedEndMs - startedAtMs);
+			if (consecutiveStalls >= MAX_CONSECUTIVE_STALLS) {
+				TuneSwap.LOG.error("The sound engine refused {} tracks in a row; stopping instead of "
+						+ "skipping through the rest of the queue", consecutiveStalls);
+				consecutiveStalls = 0;
+				current = null;
+				currentMusic = null;
+				startedAtMs = 0L;
+				expectedEndMs = 0L;
+				lastActiveAtMs = 0L;
+				cachedMetaKey = null;
+				cachedFallbackKey = null;
+				revision++;
+				Minecraft client = Minecraft.getInstance();
+				if (client != null && client.player != null) {
+					client.player.sendOverlayMessage(
+							Component.translatable("tuneswap.error.stalled", MAX_CONSECUTIVE_STALLS));
+				}
+				return;
+			}
 		}
 
 		// The current track finished (stream exhausted) - move on.
@@ -479,10 +542,25 @@ public final class PlaybackController {
 				null);
 	}
 
+	/**
+	 * Metadata lookup with a one-entry cache. The HUD asks for this every frame, and the local
+	 * library used to be searched with a linear scan while the vanilla path parsed an
+	 * {@link Identifier} per call.
+	 */
 	public TrackMeta metadataFor(TrackKey key) {
 		if (key == null) {
 			return TrackMeta.EMPTY;
 		}
+		if (key.equals(cachedMetaKey)) {
+			return cachedMeta;
+		}
+		TrackMeta meta = lookupMetadata(key);
+		cachedMetaKey = key;
+		cachedMeta = meta;
+		return meta;
+	}
+
+	private TrackMeta lookupMetadata(TrackKey key) {
 		if (key.isVanilla()) {
 			Identifier sound = Identifier.tryParse(key.id());
 			if (sound == null) {
@@ -504,6 +582,16 @@ public final class PlaybackController {
 		if (key == null) {
 			return "";
 		}
+		if (key.equals(cachedFallbackKey)) {
+			return cachedFallback;
+		}
+		String fallback = lookupFallback(key);
+		cachedFallbackKey = key;
+		cachedFallback = fallback;
+		return fallback;
+	}
+
+	private String lookupFallback(TrackKey key) {
 		if (key.isVanilla()) {
 			LibraryTrack track = TuneSwapClient.LIBRARY.bySound(key.id());
 			if (track != null) {

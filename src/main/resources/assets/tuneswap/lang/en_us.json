@@ -89,5 +89,6 @@
 	"tuneswap.command.queued": "Queued %s track(s) from '%s'",
 	"tuneswap.command.empty_category": "'%s' has no tracks yet",
 	"tuneswap.local.scan_done": "Scanned %s track(s)",
-	"tuneswap.header.selected": "(%s selected)"
+	"tuneswap.header.selected": "(%s selected)",
+	"tuneswap.error.stalled": "The sound engine failed to start playback %s times in a row, so skipping stopped. Re-enter the world to recover."
 }

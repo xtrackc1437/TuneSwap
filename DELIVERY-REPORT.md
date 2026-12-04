@@ -1090,6 +1090,115 @@ guiScale:3
 | 2 | 封面探针复跑（16 个真实文件） | 16/16 仍有图，未受重构影响 |
 | 3 | 纹理生命周期 | 单曲目只上传一次；LRU 上限 8；退出时统一释放 |
 
+## 20. 24-bit WAV 让声音引擎瘫痪 / 退世界不停歌 / 性能收敛
+
+### 20.1 根因：24-bit PCM 直接喂给了 OpenAL
+
+`latest.log` 里反复出现的：
+
+```
+[Sound engine/ERROR] Error executing task on Sound executor
+java.lang.IllegalArgumentException: Invalid audio format:
+        PCM_SIGNED 48000.0 Hz, 24 bit, stereo, 6 bytes/frame, little-endian
+  at com.mojang.blaze3d.audio.OpenAlUtil.audioFormatToOpenAl(OpenAlUtil.java:74)
+  at com.mojang.blaze3d.audio.SoundBuffer.getAlBuffer(SoundBuffer.java:34)
+  at com.mojang.blaze3d.audio.Channel.pumpBuffers(Channel.java:154)
+```
+
+反编译 `OpenAlUtil.audioFormatToOpenAl` 确认，原版只映射四种组合：
+
+| 编码 | 位深 | 声道 |
+|---|---|---|
+| PCM_SIGNED / PCM_UNSIGNED | 8 | 1 / 2 |
+| PCM_SIGNED / PCM_UNSIGNED | 16 | 1 / 2 |
+
+其余一律 `throw new IllegalArgumentException`。用户目录里的 `.wav` 是 **48 kHz / 24 bit / stereo**，
+`WavAudioStream` 之前把文件原生格式原样返回，于是：
+
+1. 异常抛在**声音引擎线程**的 `Channel#pumpBuffers` 里；
+2. 该 channel 被留在半坏状态并回收到池中，之后**所有**曲目（包括 MP3）都起不来；
+3. 模组的看门狗每 5 秒判定"没起来"就切下一首 → 日志里那串
+   `went silent 5000 ms after start ... advancing`；
+4. 只有退出存档（重建 SoundEngine）才能恢复 —— 与用户描述完全一致。
+
+**修复**：新增 `Pcm16Stream`，把任意 PCM 规整成 OpenAL 唯一接受的形式（16-bit signed LE、
+单/双声道）：
+
+| 输入 | 处理 |
+|---|---|
+| 8 bit（无符号，WAV 惯例） | `(v-128) << 8` |
+| 16 bit | 直通（`WavAudioStream` 走 `PcmAudioStream` 快路径，零拷贝转换） |
+| 24 bit | `>> 8` |
+| 32 bit 整数 | `>> 16` |
+| 32/64 bit float | 乘 32767 并 clamp |
+| 大端 | 字节序交换 |
+| >2 声道 | 取前两声道 |
+| `WAVE_FORMAT_EXTENSIBLE` | 读 sub-format GUID 判定 PCM / float，24-in-32 用容器宽度右移 |
+
+另外 `fmt` 块尺寸加了 16..1024 的合法性检查（畸形文件不再能申请 2 GB 数组）。
+
+### 20.2 顺带的健壮性：流不再抛异常
+
+`AudioStream#read` 也是被声音引擎线程调用的。之前 `PcmAudioStream` / `Mp3AudioStream` 会把
+`IOException` 抛出去，同样会在 `pumpBuffers` 里炸掉 channel。现在三个流全部：
+
+* `read()` 只在下层 EOF 时返回空缓冲，异常降级为 debug 日志 + 空缓冲；
+* `Mp3AudioStream` 复用 `pending` / `out` 缓冲区（原来每帧 new 一个 ~4.6 KB 的数组，
+  44.1 kHz 下每秒 38 个）。
+
+### 20.3 连续失败熔断
+
+即便将来出现别的"引擎起不来"场景，也不该无限切歌。`PlaybackController` 现在统计
+**连续**未启动次数（含"从未 active 过"的无时长曲目），达到 3 次就：
+
+* 停在那里（`current = null`，队列保留）；
+* `LOG.error` 一条明确信息；
+* 屏幕上方提示 `tuneswap.error.stalled`（"声音引擎连续 3 次未能启动播放…"）。
+
+任何显式播放动作（播放/下一首/上一首/指令）都会清零计数。
+
+### 20.4 退出存档后仍在放歌
+
+我们的 BGM 是一个**流式 SoundInstance**，由声音引擎持有；卸载世界不会回收它，所以回到主菜单
+还在响。`TuneSwapClient#onEndTick` 现在检测"上一 tick 还在世界、这一 tick 不在了"这个边沿：
+
+```java
+CONTROLLER.stop();      // 先按已知实例 stop(channel)，再走 MusicManager + music event 兜底
+SYSTEM.stop();          // 停掉 SMTC sidecar（回世界会自动重启）
+PRIORITY.uninstall();   // 监听器不用跨世界存在
+```
+
+同时 `stop()` 新增了 `stopped` 标志：原来停播后 `tick()` 会立刻从队列里拉下一首（GUI 的
+"停止"按钮其实停不住），现在队列处于"驻车"状态，直到用户再次点播。
+
+### 20.5 性能收敛（每帧路径清零分配）
+
+| 位置 | 改动 |
+|---|---|
+| `NowPlayingHud` | 原来每帧拼 6 段配置签名字符串 + `key.asString()` + 3 次 `ellipsize`（O(n²)，逐字符拼串）；现在全部改为字段/`TrackKey` 比较，标题、副标题、时间、MINIMAL 行、提示文案各有一级缓存，`ellipsize` 增加 8 格结果缓存 + 二分查找（并对代理对做保护） |
+| `PlaybackController` | `snapshot()` 每帧调用 `metadataFor` / `titleFallback`：原版路径每帧 `Identifier.tryParse`，本地路径每帧线性扫全库；现在一级缓存 + 换曲失效 |
+| `LocalMusicService#find` | 线性扫描 → 扫描结束时建立 `path → LocalTrack` 哈希表（O(n) → O(1)） |
+| `CoverArtProvider` | 封面解码改为 **ImageReader + 源降采样**（2 的幂，libjpeg 走 1/2、1/4、1/8 缩放 DCT），1000 px 封面只解码到 ~128 px；关键字符串按 `TrackKey` 缓存，不再每帧拼 `"file:" + path` |
+| `HudStyle#byName` | `values()` 每帧克隆数组 → 静态缓存 |
+| `WavAudioStream` | 16-bit/单双声道走无转换快路径 |
+
+### 20.6 本轮验证（游戏外探针）
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | `./gradlew build` | `BUILD SUCCESSFUL` |
+| 2 | 用户目录 8 个真实 WAV | 全部解析为 **16-bit**，时长 41.0/57.1/81.4/85.3/96.3/121.5/121.5/206.5 s 与索引一致；整文件转码耗时 34–188 ms |
+| 3 | 合成 24-bit / 32-bit float / 8-bit / 6 声道 / EXTENSIBLE-24-in-32 | 峰值与理论值一致（0.5→16384、0.75→24575、0.6→19456、0.2→6554） |
+| 4 | MP3 解码（`It Go.mp3`，分块 1000 / 4096） | 两种分块字节数完全一致，222.9 s 与 JLayer 独立实现吻合 |
+| 5 | 封面抽帧（16 个真实文件） | 16/16 成功，11–106 ms（降采样后） |
+
+### 20.7 仍需人工确认
+
+* 从 `E:\Downloads\CloudMusic` 连续播完整张列表：24-bit WAV 应能出声，不再需要小退；
+* 播放中按 Esc → 保存退出，主菜单应静音；
+* 停止按钮按下后应真的停住（不会再自动跳到下一首）；
+* HUD 显示、封面、进度条与上一版一致。
+
 ---
 
 *报告结束。运行期项目需人工启动客户端逐条确认；编译与静态校验部分已全部完成并通过。*

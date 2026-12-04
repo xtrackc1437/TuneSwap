@@ -29,6 +29,8 @@ public final class LocalMusicService {
 	private final AtomicBoolean cancelRequested = new AtomicBoolean();
 
 	private volatile List<LocalTrack> tracks = List.of();
+	/** path -> track, rebuilt on every scan so that per-frame lookups stay O(1). */
+	private volatile java.util.Map<String, LocalTrack> byPath = java.util.Map.of();
 	private volatile boolean scanning;
 	private volatile String statusLine = "";
 	private volatile String rootPath = "";
@@ -102,6 +104,11 @@ public final class LocalMusicService {
 					cancelRequested::get);
 
 			List<LocalTrack> scanned = result.tracks();
+			java.util.Map<String, LocalTrack> index = new java.util.HashMap<>(scanned.size() * 2);
+			for (LocalTrack track : scanned) {
+				index.put(track.path(), track);
+			}
+			byPath = index;
 			tracks = scanned;
 			scanning = false;
 			statusLine = String.format("%d tracks (%d skipped, %d denied, %d ms)%s",
@@ -135,12 +142,7 @@ public final class LocalMusicService {
 	}
 
 	public LocalTrack find(String absolutePath) {
-		for (LocalTrack track : tracks) {
-			if (track.path().equals(absolutePath)) {
-				return track;
-			}
-		}
-		return null;
+		return byPath.get(absolutePath);
 	}
 
 	public TrackMeta metaFor(TrackKey key) {

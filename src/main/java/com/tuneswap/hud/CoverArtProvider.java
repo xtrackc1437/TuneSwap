@@ -7,6 +7,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.tuneswap.TuneSwap;
 import com.tuneswap.TuneSwapClient;
 import com.tuneswap.audio.NowPlaying;
+import com.tuneswap.audio.TrackKey;
 import com.tuneswap.local.audio.AudioFormatKind;
 import com.tuneswap.local.audio.LocalAudio;
 import com.tuneswap.local.tags.CoverArt;
@@ -27,6 +28,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 
 /**
  * Supplies a cover texture for the HUD artwork slot.
@@ -72,6 +76,11 @@ public final class CoverArtProvider {
 	private volatile State state = State.EMPTY;
 	private volatile NativeImage slotImage;
 	private volatile long generation;
+
+	private String cachedFileValue = "";
+	private TrackKey cachedFileKey;
+	private String cachedSystemHash;
+	private String cachedSystemKey = "";
 
 	/**
 	 * Returns the texture to draw, or null while nothing is available yet. Calling this is what
@@ -258,7 +267,7 @@ public final class CoverArtProvider {
 	 * a RGBA {@link NativeImage} so the GPU upload path stays the vanilla one.
 	 */
 	private static NativeImage squareThumbnail(byte[] art) throws IOException {
-		BufferedImage source = ImageIO.read(new ByteArrayInputStream(art));
+		BufferedImage source = decodeScaled(art);
 		if (source == null) {
 			throw new IOException("Unsupported cover image");
 		}
@@ -311,12 +320,58 @@ public final class CoverArtProvider {
 		return target;
 	}
 
+	/**
+	 * Decodes the picture at a fraction of its stored resolution.
+	 * <p>
+	 * A 1500x1500 cover is 2.25 M pixels of JPEG work for a 28 px slot. Handing the reader a
+	 * power-of-two source subsampling makes libjpeg use its scaled DCT path (1/2, 1/4, 1/8), which
+	 * cuts both decode time and the temporary heap several fold; PNG ignores the hint but still ends
+	 * up with a smaller intermediate image. Browsers do the same thing for thumbnails.
+	 */
+	private static BufferedImage decodeScaled(byte[] art) throws IOException {
+		try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(art))) {
+			if (input == null) {
+				return null;
+			}
+			Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+			if (!readers.hasNext()) {
+				return null;
+			}
+			ImageReader reader = readers.next();
+			try {
+				reader.setInput(input, true, true);
+				int side = Math.min(reader.getWidth(0), reader.getHeight(0));
+				int step = 1;
+				while (side / step > TEXTURE_SIZE * 2) {
+					step <<= 1;
+				}
+				ImageReadParam param = reader.getDefaultReadParam();
+				if (step > 1) {
+					param.setSourceSubsampling(step, step, 0, 0);
+				}
+				try {
+					return reader.read(0, param);
+				} catch (IOException | RuntimeException e) {
+					// Some readers reject subsampling for exotic colour models; decode in full then.
+					reader.reset();
+					return reader.read(0, reader.getDefaultReadParam());
+				}
+			} finally {
+				reader.dispose();
+			}
+		}
+	}
+
 	private static boolean mayHaveEmbeddedArt(String filePath) {
 		String lower = filePath.toLowerCase(Locale.ROOT);
 		return lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac");
 	}
 
-	private static String keyFor(NowPlaying info) {
+	/**
+	 * Cache key for the current track. Called two or three times per frame, so the string is built
+	 * once per track rather than once per call (a file path makes a long, allocation heavy key).
+	 */
+	private String keyFor(NowPlaying info) {
 		if (info == null) {
 			return null;
 		}
@@ -325,10 +380,25 @@ public final class CoverArtProvider {
 			if (session == null || session.art() == null || session.art().length == 0) {
 				return null;
 			}
-			return "system:" + (session.artHash() == null ? session.art().length : session.artHash());
+			String hash = session.artHash();
+			if (hash != null) {
+				if (hash.equals(cachedSystemHash)) {
+					return cachedSystemKey;
+				}
+				cachedSystemHash = hash;
+				cachedSystemKey = "system:" + hash;
+				return cachedSystemKey;
+			}
+			return "system:" + session.art().length;
 		}
 		if (info.key() != null && info.key().isFile()) {
-			return "file:" + info.key().id();
+			TrackKey key = info.key();
+			if (key.equals(cachedFileKey)) {
+				return cachedFileValue;
+			}
+			cachedFileKey = key;
+			cachedFileValue = "file:" + key.id();
+			return cachedFileValue;
 		}
 		return null;
 	}

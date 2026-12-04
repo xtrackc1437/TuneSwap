@@ -4,6 +4,7 @@ import com.tuneswap.TuneSwap;
 import com.tuneswap.TuneSwapClient;
 import com.tuneswap.audio.NowPlaying;
 import com.tuneswap.audio.PlaybackController;
+import com.tuneswap.audio.TrackKey;
 import com.tuneswap.config.TuneSwapConfig;
 import com.tuneswap.metadata.TrackMeta;
 import com.tuneswap.system.SourceCapability;
@@ -47,11 +48,48 @@ public final class NowPlayingHud implements HudElement {
 	};
 
 	private ItemStack cachedIcon;
-	private String cachedIconKey = "";
+	private TrackKey cachedIconKey;
 	private boolean iconBroken;
-	private String lastKey = "";
-	private String lastConfigSignature = "";
+	private TrackKey lastTrackKey;
+	private String lastHint;
+	private String lastOrigin = "";
 	private long changedAt;
+
+	/**
+	 * The card is redrawn every frame, so anything below is written to avoid per-frame allocations:
+	 * presentation changes are detected by comparing fields (not by building a signature string), the
+	 * track change by comparing the {@link TrackKey} record, and every laid out string is cached.
+	 */
+	private boolean lastEnabled;
+	private String lastStyleRef;
+	private String lastVisibilityRef;
+	private String lastAnchorRef;
+	private float lastScale = Float.NaN;
+	private float lastOpacity = Float.NaN;
+	private boolean anchorRight = true;
+	private boolean anchorBottom;
+	private String anchorRef;
+
+	private static final int TEXT_CACHE = 8;
+	private final String[] textCacheKeys = new String[TEXT_CACHE];
+	private final int[] textCacheWidths = new int[TEXT_CACHE];
+	private final String[] textCacheValues = new String[TEXT_CACHE];
+	private int textCacheCursor;
+
+	private String cachedSubtitle = "";
+	private String cachedSubtitleArtist;
+	private String cachedSubtitleAlbum;
+	private boolean cachedSubtitleShowAlbum;
+
+	private String cachedTime = "";
+	private int cachedTimePosition = -1;
+	private int cachedTimeDuration = -1;
+
+	private String cachedMiniLine = "";
+	private String cachedMiniArtist;
+	private String cachedMiniTitle;
+	private String cachedHint;
+	private String cachedHintText = "";
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker delta) {
@@ -61,10 +99,15 @@ public final class NowPlayingHud implements HudElement {
 		// Re-arm the ON_CHANGE timer whenever the presentation changes. Without this, switching
 		// "on" while a track is already playing left the card hidden until the next track change,
 		// which reads as "the switch does nothing".
-		String signature = config.enabled + "|" + config.style + "|" + config.visibility + "|"
-				+ config.anchor + "|" + config.scale + "|" + config.opacity;
-		if (!signature.equals(lastConfigSignature)) {
-			lastConfigSignature = signature;
+		if (config.enabled != lastEnabled || config.style != lastStyleRef
+				|| config.visibility != lastVisibilityRef || config.anchor != lastAnchorRef
+				|| config.scale != lastScale || config.opacity != lastOpacity) {
+			lastEnabled = config.enabled;
+			lastStyleRef = config.style;
+			lastVisibilityRef = config.visibility;
+			lastAnchorRef = config.anchor;
+			lastScale = config.scale;
+			lastOpacity = config.opacity;
 			changedAt = now;
 		}
 
@@ -90,30 +133,35 @@ public final class NowPlayingHud implements HudElement {
 			covers.cancel(); // stop waiting for a cover while nothing is playing
 			return;
 		}
-		String key = info.hasTrack() ? info.key().asString() : (info.origin() + "|" + info.hint());
-		if (!key.equals(lastKey)) {
-			lastKey = key;
+		boolean trackChanged;
+		if (info.hasTrack()) {
+			trackChanged = !info.key().equals(lastTrackKey);
+			lastTrackKey = info.key();
+			lastHint = null;
+		} else {
+			trackChanged = !info.hint().equals(lastHint) || !info.origin().equals(lastOrigin);
+			lastHint = info.hint();
+			lastOrigin = info.origin();
+			lastTrackKey = null; // so the same track re-arms the timer after an idle hint
+		}
+		if (trackChanged) {
 			changedAt = now;
 		}
 
 		long age = now - changedAt;
 		float alpha = 1.0F;
-		String visibility = config.visibility == null ? "ON_CHANGE" : config.visibility.toUpperCase(Locale.ROOT);
-		switch (visibility) {
-			case "HIDDEN" -> {
+		String visibility = config.visibility;
+		if ("HIDDEN".equalsIgnoreCase(visibility)) {
+			return;
+		}
+		if (visibility == null || "ON_CHANGE".equalsIgnoreCase(visibility)) {
+			int holdMs = 5000;
+			int fadeMs = Math.max(1, config.fade_ms);
+			if (age > holdMs + fadeMs) {
 				return;
 			}
-			case "ON_CHANGE" -> {
-				int holdMs = 5000;
-				int fadeMs = Math.max(1, config.fade_ms);
-				if (age > holdMs + fadeMs) {
-					return;
-				}
-				if (age > holdMs) {
-					alpha = 1.0F - (age - holdMs) / (float) fadeMs;
-				}
-			}
-			default -> {
+			if (age > holdMs) {
+				alpha = 1.0F - (age - holdMs) / (float) fadeMs;
 			}
 		}
 		alpha = Math.max(0.0F, Math.min(1.0F, alpha * config.opacity));
@@ -146,8 +194,13 @@ public final class NowPlayingHud implements HudElement {
 
 		int screenWidth = graphics.guiWidth();
 		int screenHeight = graphics.guiHeight();
-		boolean right = config.anchor == null || config.anchor.toUpperCase(Locale.ROOT).endsWith("RIGHT");
-		boolean bottom = config.anchor != null && config.anchor.toUpperCase(Locale.ROOT).startsWith("BOTTOM");
+		if (config.anchor != anchorRef) {
+			anchorRef = config.anchor;
+			anchorRight = config.anchor == null || config.anchor.toUpperCase(Locale.ROOT).endsWith("RIGHT");
+			anchorBottom = config.anchor != null && config.anchor.toUpperCase(Locale.ROOT).startsWith("BOTTOM");
+		}
+		boolean right = anchorRight;
+		boolean bottom = anchorBottom;
 
 		float scale = config.scale > 0.0F ? config.scale : 1.0F;
 		boolean scaled = Math.abs(scale - 1.0F) > 0.001F;
@@ -180,9 +233,8 @@ public final class NowPlayingHud implements HudElement {
 
 		if (info.hint() != null) {
 			// SYSTEM idle: keep the same footprint, only replace the content (PLAN §5.14.6)
-			String hint = Component.translatable(info.hint()).getString();
 			int textY = y + (height - minecraft.font.lineHeight) / 2;
-			graphics.text(minecraft.font, ellipsize(minecraft, hint, width - 16), x + 10, textY, subtleColor);
+			graphics.text(minecraft.font, ellipsize(minecraft, hintText(info.hint()), width - 16), x + 10, textY, subtleColor);
 			if (scaled) {
 				graphics.pose().popMatrix();
 			}
@@ -191,11 +243,10 @@ public final class NowPlayingHud implements HudElement {
 
 		switch (style) {
 			case MINIMAL -> {
-				String line = info.artist().isBlank() ? info.title() : info.artist() + " - " + info.title();
 				int textY = y + (height - minecraft.font.lineHeight) / 2;
 				graphics.fill(x + 5, y + 5, x + 7, y + 11, multiplyAlpha(COLOR_ACCENT, alpha));
 				graphics.fill(x + 8, y + 3, x + 10, y + 11, multiplyAlpha(COLOR_ACCENT, alpha));
-				graphics.text(minecraft.font, ellipsize(minecraft, line, width - 18), x + 13, textY, textColor);
+				graphics.text(minecraft.font, ellipsize(minecraft, miniLine(info), width - 18), x + 13, textY, textColor);
 			}
 			case BAR -> {
 				graphics.text(minecraft.font, ellipsize(minecraft, info.title(), width - 12), x + 6, y + 3, textColor);
@@ -224,8 +275,7 @@ public final class NowPlayingHud implements HudElement {
 
 				if (config.show_progress) {
 					if (info.hasProgress()) {
-						String time = TrackMeta.formatTime(info.positionSec()) + " / " + TrackMeta.formatTime(info.durationSec());
-						graphics.text(minecraft.font, time, textX, y + 24, subtleColor);
+						graphics.text(minecraft.font, timeLine(info), textX, y + 24, subtleColor);
 					}
 					drawProgress(graphics, info, textX, y + height - 4, textWidth, alpha);
 				}
@@ -243,6 +293,10 @@ public final class NowPlayingHud implements HudElement {
 	}
 
 	private String subtitle(NowPlaying info, TuneSwapConfig.Hud config) {
+		if (info.artist().equals(cachedSubtitleArtist) && info.album().equals(cachedSubtitleAlbum)
+				&& config.show_album == cachedSubtitleShowAlbum) {
+			return cachedSubtitle;
+		}
 		StringBuilder builder = new StringBuilder();
 		if (!info.artist().isBlank()) {
 			builder.append(info.artist());
@@ -253,7 +307,24 @@ public final class NowPlayingHud implements HudElement {
 			}
 			builder.append(info.album());
 		}
-		return builder.toString();
+		cachedSubtitleArtist = info.artist();
+		cachedSubtitleAlbum = info.album();
+		cachedSubtitleShowAlbum = config.show_album;
+		cachedSubtitle = builder.toString();
+		return cachedSubtitle;
+	}
+
+	/** "1:23 / 4:56" - rebuilt only when the second changes, not on every frame. */
+	private String timeLine(NowPlaying info) {
+		int position = info.positionSec() == null ? -1 : info.positionSec();
+		int duration = info.durationSec() == null ? -1 : info.durationSec();
+		if (position == cachedTimePosition && duration == cachedTimeDuration) {
+			return cachedTime;
+		}
+		cachedTimePosition = position;
+		cachedTimeDuration = duration;
+		cachedTime = TrackMeta.formatTime(info.positionSec()) + " / " + TrackMeta.formatTime(info.durationSec());
+		return cachedTime;
 	}
 
 	private void drawProgress(GuiGraphicsExtractor graphics, NowPlaying info, int x, int y, int width, float alpha) {
@@ -322,15 +393,16 @@ public final class NowPlayingHud implements HudElement {
 		if (iconBroken || info.key() == null) {
 			return null;
 		}
-		String key = info.key().asString();
+		TrackKey key = info.key();
 		if (cachedIcon != null && key.equals(cachedIconKey)) {
 			return cachedIcon;
 		}
 		Item item = null;
-		if (info.key().isVanilla()) {
+		if (key.isVanilla()) {
 			item = Items.JUKEBOX;
-		} else if (info.key().isFile()) {
-			item = DISCS[Math.floorMod(key.hashCode(), DISCS.length)];
+		} else if (key.isFile()) {
+			// Stable per file: the hash only has to pick one of the discs, it is not a checksum.
+			item = DISCS[Math.floorMod(key.id().hashCode(), DISCS.length)];
 		}
 		cachedIcon = null;
 		cachedIconKey = key;
@@ -345,6 +417,30 @@ public final class NowPlayingHud implements HudElement {
 			TuneSwap.LOG.warn("Cannot create a track icon stack", e);
 			return null;
 		}
+	}
+
+	/** MINIMAL line: "artist - title", rebuilt only when either side changes. */
+	private String miniLine(NowPlaying info) {
+		if (info.artist().isBlank()) {
+			return info.title();
+		}
+		if (info.artist().equals(cachedMiniArtist) && info.title().equals(cachedMiniTitle)) {
+			return cachedMiniLine;
+		}
+		cachedMiniArtist = info.artist();
+		cachedMiniTitle = info.title();
+		cachedMiniLine = info.artist() + " - " + info.title();
+		return cachedMiniLine;
+	}
+
+	/** Localised idle hint; translating it on every frame was the last per-frame allocation. */
+	private String hintText(String hint) {
+		if (hint.equals(cachedHint)) {
+			return cachedHintText;
+		}
+		cachedHint = hint;
+		cachedHintText = Component.translatable(hint).getString();
+		return cachedHintText;
 	}
 
 	/** Draws a 16x16 item icon scaled into a {@code size} square. Returns false if it cannot. */
@@ -364,24 +460,54 @@ public final class NowPlayingHud implements HudElement {
 		}
 	}
 
+	/**
+	 * Truncates to {@code maxWidth} with a trailing ellipsis.
+	 * <p>
+	 * Runs every frame for up to three lines, so it must not allocate on the common path: a hit in
+	 * the small result cache returns immediately, and a miss uses a binary search over prefixes
+	 * instead of rebuilding the string character by character (which was quadratic in the text
+	 * length and produced a temporary string per character).
+	 */
 	private String ellipsize(Minecraft minecraft, String text, int maxWidth) {
-		if (text == null) {
+		if (text == null || maxWidth <= 0) {
 			return "";
 		}
-		if (maxWidth <= 0 || minecraft.font.width(text) <= maxWidth) {
+		if (minecraft.font.width(text) <= maxWidth) {
 			return text;
 		}
-		String ellipsis = "...";
-		int ellipsisWidth = minecraft.font.width(ellipsis);
-		StringBuilder builder = new StringBuilder();
-		for (int i = 0; i < text.length(); i++) {
-			char c = text.charAt(i);
-			if (minecraft.font.width(builder.toString() + c) + ellipsisWidth > maxWidth) {
-				break;
+		for (int i = 0; i < TEXT_CACHE; i++) {
+			if (textCacheWidths[i] == maxWidth && text.equals(textCacheKeys[i])) {
+				return textCacheValues[i];
 			}
-			builder.append(c);
 		}
-		return builder + ellipsis;
+		String ellipsis = "...";
+		int budget = maxWidth - minecraft.font.width(ellipsis);
+		String result;
+		if (budget <= 0) {
+			result = ellipsis;
+		} else {
+			int low = 0;
+			int high = text.length();
+			while (low < high) {
+				int mid = (low + high + 1) >>> 1;
+				if (minecraft.font.width(text.substring(0, mid)) <= budget) {
+					low = mid;
+				} else {
+					high = mid - 1;
+				}
+			}
+			int cut = low;
+			// Never split a surrogate pair: the tail half would render as a replacement box.
+			if (cut > 0 && cut < text.length() && Character.isHighSurrogate(text.charAt(cut - 1))) {
+				cut--;
+			}
+			result = text.substring(0, cut) + ellipsis;
+		}
+		int slot = textCacheCursor++ % TEXT_CACHE;
+		textCacheKeys[slot] = text;
+		textCacheWidths[slot] = maxWidth;
+		textCacheValues[slot] = result;
+		return result;
 	}
 
 	private static int argb(float alpha, int red, int green, int blue) {

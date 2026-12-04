@@ -5,6 +5,7 @@ import javazoom.jl.decoder.BitstreamException;
 import javazoom.jl.decoder.Decoder;
 import javazoom.jl.decoder.Header;
 import javazoom.jl.decoder.SampleBuffer;
+import com.tuneswap.TuneSwap;
 import net.minecraft.client.sounds.AudioStream;
 
 import javax.sound.sampled.AudioFormat;
@@ -22,7 +23,9 @@ public final class Mp3AudioStream implements AudioStream {
 
 	private AudioFormat format;
 	private byte[] pending = new byte[0];
+	private int pendingLength;
 	private int pendingOffset;
+	private byte[] out = new byte[0];
 	private boolean eof;
 
 	public Mp3AudioStream(InputStream input) throws IOException {
@@ -38,18 +41,31 @@ public final class Mp3AudioStream implements AudioStream {
 	}
 
 	@Override
-	public ByteBuffer read(int size) throws IOException {
+	public ByteBuffer read(int size) {
+		try {
+			return readDecoded(size);
+		} catch (IOException e) {
+			// Throwing here would abort Channel#pumpBuffers on the sound engine thread and leave the
+			// channel unusable until the world is reloaded; a dead stream is the safer answer.
+			TuneSwap.LOG.warn("MP3 stream ended with an error: {}", e.getMessage());
+			return AudioBuffers.empty();
+		}
+	}
+
+	private ByteBuffer readDecoded(int size) throws IOException {
 		int requested = Math.max(1, size);
-		byte[] out = new byte[requested];
+		if (out.length < requested) {
+			out = new byte[requested];
+		}
 		int total = 0;
 
 		while (total < requested) {
-			if (pendingOffset >= pending.length) {
+			if (pendingOffset >= pendingLength) {
 				if (!decodeNextFrame()) {
 					break;
 				}
 			}
-			int copy = Math.min(requested - total, pending.length - pendingOffset);
+			int copy = Math.min(requested - total, pendingLength - pendingOffset);
 			System.arraycopy(pending, pendingOffset, out, total, copy);
 			pendingOffset += copy;
 			total += copy;
@@ -91,12 +107,16 @@ public final class Mp3AudioStream implements AudioStream {
 				format = new AudioFormat(sampleRate, 16, channels, true, false);
 			}
 
-			pending = new byte[length * 2];
+			int needed = length * 2;
+			if (pending.length < needed) {
+				pending = new byte[needed];
+			}
 			for (int i = 0; i < length; i++) {
 				short value = buffer[i];
 				pending[i * 2] = (byte) (value & 0xFF);
 				pending[i * 2 + 1] = (byte) ((value >> 8) & 0xFF);
 			}
+			pendingLength = needed;
 			pendingOffset = 0;
 			bitstream.closeFrame();
 			return true;

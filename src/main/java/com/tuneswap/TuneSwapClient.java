@@ -44,6 +44,7 @@ public final class TuneSwapClient implements ClientModInitializer {
 	private static Object lastLevel;
 	private static boolean priorityInstalled;
 	private static boolean localRestored;
+	private static boolean inWorld;
 
 	@Override
 	public void onInitializeClient() {
@@ -84,10 +85,22 @@ public final class TuneSwapClient implements ClientModInitializer {
 	}
 
 	private void onEndTick(Minecraft minecraft) {
-		if (minecraft.player == null) {
+		boolean inWorldNow = minecraft.player != null && minecraft.level != null;
+		if (!inWorldNow) {
+			if (inWorld) {
+				inWorld = false;
+				// The BGM is a streaming sound instance owned by the sound engine: leaving the world
+				// does not unload it, so it kept playing over the main menu until stopped by hand.
+				CONTROLLER.stop();
+				SYSTEM.stop();
+				PRIORITY.uninstall();
+				priorityInstalled = false;
+				TuneSwap.LOG.info("Left the world - playback stopped");
+			}
 			lastLevel = null;
 			return;
 		}
+		inWorld = true;
 
 		if (minecraft.level != lastLevel) {
 			lastLevel = minecraft.level;

@@ -217,9 +217,10 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 
 ### 8.1 高优先级（可能导致启动即崩或不工作）
 
-1. **Mixin 运行期注入**：6 个 mixin 的 8 个目标成员已用 `javap` 逐个确认存在，但 26.x 无映射层，
-   `method` 名称/描述符匹配、`@Accessor` 字段名只能在运行期验证。若启动崩溃，第一现场看
-   `logs/latest.log` 里的 `Mixin apply failed`。
+1. ~~**Mixin 运行期注入**~~ → **已由 21:51 那次启动证实**：`debug.log` 里 6 个 mixin 的每个
+   `@Inject` 都记录了命中（含 `MinecraftMixin` 的 `situationalMusic` / `musicVolume`、
+   `SoundManagerMixin`、`SoundBufferLibraryMixin`、两个 accessor），无 `Mixin apply failed`。
+   唯一的告警是兼容级别（见 §8.3 第 9 条），不影响注入。
 2. ~~**SMTC sidecar**~~ → **已由人工测试证实可用**（§11）：`powershell ... -File smtc-bridge.ps1`
    成功启动并回传了真实的媒体会话（曲名/歌手，无专辑）。第一阶段担心的 `Add-Type` 拦截只影响
    当时的自动会话，不影响游戏内运行。
@@ -240,6 +241,10 @@ music.replaceCurrentMusic() && !music.sound().value().location().equals(currentM
 ### 8.3 低优先级（合规/打磨）
 
 8. **LGPL 全文**：`LICENSE-JLAYER` 目前是声明 + 链接，公开发布前需附 LGPL-2.1 全文。
+9. **mixin 兼容级别告警**：`tuneswap.mixins.json` 声明 `JAVA_21`，实际 mixin class 是 69（Java 25），
+   启动日志因此出现 `Class version 69 required is higher than ... (JAVA_21 supports class version 65)`。
+   **本次 21:51 启动中 6 个 mixin 全部注入成功**（`Mixin` 明确记录每个 `@Inject` 命中），
+   故仅作记录；若日后用到 Mixin 的高级特性（record/sealed 处理等）需要重新评估。
 
 > 原「`java` 环境变量陷阱」已通过 `org.gradle.java.home` 固定 JDK 25 解决（§2.2），不再需要手工 `export JAVA_HOME`。
 > 直接 `java -jar` 仍然会被 PATH 上的 JDK 8 截获，但本项目只产出 mod jar，不涉及该用法。

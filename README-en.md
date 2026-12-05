@@ -11,9 +11,9 @@ The mod only chooses what comes next.
 * Minecraft Java Edition **26.3** / **Fabric** / **client only** (server needs nothing)
 * No blocks, items, recipes or sound assets are added
 
-## Features (phase 1)
+## Features
 
-| Area | What you get |
+| Area | Notes |
 |---|---|
 | Library | every `music.*` pool enumerated at runtime (resource packs and mods included), grouped by overworld / biome / nether / end / underwater / creative / menu |
 | Discs | all `jukebox_song` entries, playable as background music |

@@ -100,5 +100,9 @@
 	"tuneswap.menu.play_next": "设为下一首",
 	"tuneswap.menu.add_playlist": "加入歌单…",
 	"tuneswap.menu.queued_next": "已设为下一首：%s",
-	"tuneswap.menu.hint": "将加入歌单：%s 首"
+	"tuneswap.menu.hint": "将加入歌单：%s 首",
+	"tuneswap.button.hud.tip": "悬浮窗显示当前播放的曲目。点击在 关 / 开（切歌后短暂显示）/ 常显 之间循环；H 键在关与常显之间快速切换。",
+	"tuneswap.button.disc_rule.tip": "唱片机规则：唱片机播放时如何处理当前背景音乐。点击循环 忽略 / 暂停 / 压低 / 停止。",
+	"tuneswap.button.note_rule.tip": "音符盒规则：音符盒演奏时如何处理当前背景音乐。点击循环 忽略 / 暂停 / 压低 / 停止。",
+	"tuneswap.category.local_pick.tip": "选择一个文件夹，扫描其中的音频文件并放入「本地文件夹」分类。"
 }

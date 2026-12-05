@@ -31,7 +31,7 @@ The mod only chooses what comes next.
 | Input | Action |
 |---|---|
 | `K` | open the TuneSwap screen |
-| `H` | toggle the HUD |
+| `H` | toggle the HUD between off and always-on |
 
 ```
 /tuneswap                     open the screen
@@ -115,8 +115,9 @@ first launch does not have to.
 
 ## License and disclaimer
 
-MIT for the mod itself. Bundled JLayer is LGPL-2.1 (`LICENSE-JLAYER` is shipped inside the jar, the
-jar-in-jar layout keeps it replaceable).
+The mod itself is licensed under the Mozilla Public License 2.0; the full text is in `LICENSE`.
+Bundled JLayer is LGPL-2.1 (`LICENSE-JLAYER` is shipped inside the jar, the jar-in-jar layout keeps
+it replaceable).
 
 TuneSwap ships **no** audio and **no** album artwork. Local playback reads files you already own; the
 network provider hook (phase 2) is empty by default and any endpoint you configure is your own

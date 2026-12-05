@@ -131,7 +131,14 @@ public final class TuneSwapClient implements ClientModInitializer {
 			minecraft.gui.setScreen(new TuneSwapScreen());
 		}
 		while (hudKey != null && hudKey.consumeClick()) {
-			CONFIG.hud.enabled = !CONFIG.hud.enabled;
+			// H is a quick on/off switch, not the three-state cycle the GUI button offers: if the
+			// window is hidden, show it permanently; otherwise hide it. Turning it on always means
+			// "always", because a quick toggle that faded out after five seconds looked broken.
+			TuneSwapConfig.Hud hud = CONFIG.hud;
+			hud.enabled = !hud.enabled;
+			if (hud.enabled) {
+				hud.visibility = "ALWAYS";
+			}
 			CONFIG.save();
 		}
 

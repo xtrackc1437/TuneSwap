@@ -29,7 +29,7 @@ TuneSwap 是一个 Fabric 客户端模组，用来指定 Minecraft 播放哪一�
 | 输入 | 作用 |
 |---|---|
 | `K` | 打开 TuneSwap 界面 |
-| `H` | 开关悬浮窗 |
+| `H` | 在悬浮窗「关」与「常显」之间切换 |
 
 ```
 /tuneswap                    打开界面
@@ -109,7 +109,8 @@ smtc-bridge.ps1 带版本号，升级模组后会在启动时自动替换旧副�
 
 ## 许可
 
-模组本体为 MIT。随附的 JLayer 为 LGPL-2.1（jar 内含 `LICENSE-JLAYER`，嵌套 jar 布局保证其可替换）。
+模组本体以 Mozilla Public License 2.0 授权，全文见 `LICENSE`。随附的 JLayer 为 LGPL-2.1（jar 内含
+`LICENSE-JLAYER`，嵌套 jar 布局保证其可替换）。
 
 TuneSwap 不附带任何音频与专辑封面。本地播放读取的是用户已有的文件；第二阶段的网络提供方接口
 默认为空，自行配置的端点由使用者负责。

@@ -100,5 +100,9 @@
 	"tuneswap.menu.play_next": "Play next",
 	"tuneswap.menu.add_playlist": "Add to playlist...",
 	"tuneswap.menu.queued_next": "Queued next: %s",
-	"tuneswap.menu.hint": "Will add %s track(s) to a playlist"
+	"tuneswap.menu.hint": "Will add %s track(s) to a playlist",
+	"tuneswap.button.hud.tip": "Shows the track that is currently playing. Click to cycle off / on (for a few seconds after a track change) / always; H toggles between off and always.",
+	"tuneswap.button.disc_rule.tip": "Jukebox rule: what happens to the background music while a jukebox plays. Click to cycle ignore / pause / duck / stop.",
+	"tuneswap.button.note_rule.tip": "Note block rule: what happens to the background music while note blocks play. Click to cycle ignore / pause / duck / stop.",
+	"tuneswap.category.local_pick.tip": "Pick a folder, scan its audio files and add them to the Local folder category."
 }

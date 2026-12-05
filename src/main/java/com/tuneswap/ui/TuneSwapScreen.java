@@ -18,6 +18,7 @@ import com.tuneswap.priority.PriorityMode;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -51,7 +52,12 @@ public final class TuneSwapScreen extends Screen {
 
 	private static final int LEFT_WIDTH = 118;
 	private static final int ROW_HEIGHT = 14;
-	private static final int HEADER_HEIGHT = 32;
+	/**
+	 * The tab row occupies y 8..26, so the header line ("n 首") needs its own stratum below it.
+	 * 32 used to place both on the same 10 px band and the tabs covered the count; the list loses
+	 * eight pixels of height, which costs less than a hidden row count.
+	 */
+	private static final int HEADER_HEIGHT = 40;
 	private static final int FOOTER_HEIGHT = 56;
 
 	private View view = View.LIBRARY;
@@ -68,6 +74,11 @@ public final class TuneSwapScreen extends Screen {
 	/** Mode cycler in the sidebar; its label is refreshed when the mode changes elsewhere. */
 	private Button modeButton;
 	private PlaybackMode shownMode;
+	/** Sidebar category buttons by id, so the one being displayed can be disabled. */
+	private final java.util.Map<String, Button> categoryButtons = new java.util.LinkedHashMap<>();
+	/** Divider lines that separate mode / categories / folder picker; 0 when not drawn. */
+	private int modeDividerY;
+	private int pickDividerY;
 	/** Cheap fingerprint of the local scan, so the list refreshes when the worker finishes. */
 	private int localRowsSignature = -1;
 
@@ -114,6 +125,9 @@ public final class TuneSwapScreen extends Screen {
 			search = value == null ? "" : value;
 			scroll = 0;
 			clearSelection();
+			// Without this the box accepted text but the rows were never re-filtered, which made
+			// the search field look completely dead.
+			rebuildRows();
 		});
 		addRenderableWidget(searchBox);
 
@@ -130,37 +144,22 @@ public final class TuneSwapScreen extends Screen {
 			// clicking the tab again leaves an opened playlist, back to the playlist list
 			selectedPlaylist = null;
 		}
+		// Outside the library tab no category is on screen, so none of them should look active.
+		refreshCategoryButtons();
 		rebuildRows();
 	}
 
 	private void buildCategoryButtons() {
-		int y = HEADER_HEIGHT + 4;
-		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.all"), b -> selectCategory(MusicLibrary.CATEGORY_ALL))
-				.bounds(6, y, LEFT_WIDTH - 12, 18).build());
-		y += 21;
-
-		for (TrackCategory category : TuneSwapClient.LIBRARY.categories()) {
-			if (category.size() == 0) {
-				continue;
-			}
-			String id = category.id();
-			addRenderableWidget(Button.builder(Component.translatable(category.translationKey()), b -> selectCategory(id))
-					.bounds(6, y, LEFT_WIDTH - 12, 18).build());
-			y += 21;
-		}
-
-		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.discs"), b -> selectCategory("discs"))
-				.bounds(6, y, LEFT_WIDTH - 12, 18).build());
-		y += 21;
-		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.local"), b -> selectCategory("local"))
-				.bounds(6, y, LEFT_WIDTH - 12, 18).build());
-		y += 21;
-		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.local_pick"), b -> {
-			TuneSwapClient.LOCAL.pickAndLoad();
-		}).bounds(6, y, LEFT_WIDTH - 12, 18).build());
-		y += 21;
-		// Mode cycler: AUTO -> LOCKED -> SYSTEM -> AUTO. A plain toggle could not express the current
-		// state, which is why the old button only offered "SYSTEM or not".
+		// init() runs again on every resize and the widget list is rebuilt from scratch, so the
+		// registry must not keep pointing at discarded buttons.
+		categoryButtons.clear();
+		// The sidebar is three visually separated groups:
+		//   1. the mode cycler (what the mod does),
+		//   2. the music categories (which rows the list shows),
+		//   3. the folder picker (which files exist).
+		// They used to be one continuous column of identical buttons, so the mode switch read as
+		// just another category and "添加文件夹…" looked like a filter.
+		int modeY = HEADER_HEIGHT + 4;
 		modeButton = addRenderableWidget(Button.builder(modeLabel(), b -> {
 			PlaybackController controller = TuneSwapClient.CONTROLLER;
 			PlaybackMode[] cycle = {PlaybackMode.AUTO, PlaybackMode.LOCKED, PlaybackMode.SYSTEM};
@@ -175,7 +174,65 @@ public final class TuneSwapScreen extends Screen {
 			shownMode = controller.mode();
 			b.setMessage(modeLabel());
 			rebuildRows();
-		}).bounds(6, y, LEFT_WIDTH - 12, 18).build());
+		}).bounds(6, modeY, LEFT_WIDTH - 12, 18).build());
+		shownMode = TuneSwapClient.CONTROLLER.mode();
+
+		int startY = modeY + 18 + 10;
+		modeDividerY = startY - 5;
+
+		List<TrackCategory> categories = new ArrayList<>();
+		for (TrackCategory category : TuneSwapClient.LIBRARY.categories()) {
+			if (category.size() > 0) {
+				categories.add(category);
+			}
+		}
+
+		int pickY = this.height - FOOTER_HEIGHT - 22;
+		pickDividerY = pickY - 6;
+		int count = categories.size() + 3; // all + discs + local
+		// Shrink the rows when the window is short instead of pushing the folder button under the
+		// footer; 18 px is the natural step, 11 the point where a 9 px font still fits.
+		int step = Math.max(11, Math.min(18, (pickDividerY - 4 - startY) / Math.max(1, count)));
+		int rowHeight = Math.max(10, step - 2);
+
+		int y = startY;
+		addCategoryButton(MusicLibrary.CATEGORY_ALL, Component.translatable("tuneswap.category.all"), y, rowHeight);
+		y += step;
+
+		for (TrackCategory category : categories) {
+			String id = category.id();
+			addCategoryButton(id, Component.translatable(category.translationKey()), y, rowHeight);
+			y += step;
+		}
+
+		addCategoryButton("discs", Component.translatable("tuneswap.category.discs"), y, rowHeight);
+		y += step;
+		addCategoryButton("local", Component.translatable("tuneswap.category.local"), y, rowHeight);
+
+		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.local_pick"), b -> {
+			TuneSwapClient.LOCAL.pickAndLoad();
+		}).bounds(6, pickY, LEFT_WIDTH - 12, 18)
+				.tooltip(Tooltip.create(Component.translatable("tuneswap.category.local_pick.tip"))).build());
+
+		refreshCategoryButtons();
+	}
+
+	private void addCategoryButton(String id, Component label, int y, int height) {
+		Button button = addRenderableWidget(Button.builder(label, b -> {
+			if (id.equals(selectedCategory) && view == View.LIBRARY) {
+				return; // already showing this category
+			}
+			selectCategory(id);
+		}).bounds(6, y, LEFT_WIDTH - 12, height).build());
+		categoryButtons.put(id, button);
+	}
+
+	/** Greys out the category that is currently in the list (the one a click would not change). */
+	private void refreshCategoryButtons() {
+		for (var entry : categoryButtons.entrySet()) {
+			boolean showing = view == View.LIBRARY && entry.getKey().equals(selectedCategory);
+			entry.getValue().active = !showing;
+		}
 	}
 
 	private void buildFooter() {
@@ -236,7 +293,8 @@ public final class TuneSwapScreen extends Screen {
 			}
 			TuneSwapClient.CONFIG.save();
 			b.setMessage(hudLabel());
-		}).bounds(x, y2, 78, 18).build());
+		}).bounds(x, y2, 78, 18)
+				.tooltip(Tooltip.create(Component.translatable("tuneswap.button.hud.tip"))).build());
 
 		x += 82;
 		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.add_playlist"),
@@ -248,7 +306,8 @@ public final class TuneSwapScreen extends Screen {
 			rule.mode = nextPriority(rule.mode);
 			TuneSwapClient.CONFIG.save();
 			b.setMessage(discRuleLabel());
-		}).bounds(x, y2, 88, 18).build());
+		}).bounds(x, y2, 88, 18)
+				.tooltip(Tooltip.create(Component.translatable("tuneswap.button.disc_rule.tip"))).build());
 
 		x += 92;
 		addRenderableWidget(Button.builder(noteRuleLabel(), b -> {
@@ -256,7 +315,8 @@ public final class TuneSwapScreen extends Screen {
 			rule.mode = nextPriority(rule.mode);
 			TuneSwapClient.CONFIG.save();
 			b.setMessage(noteRuleLabel());
-		}).bounds(x, y2, 88, 18).build());
+		}).bounds(x, y2, 88, 18)
+				.tooltip(Tooltip.create(Component.translatable("tuneswap.button.note_rule.tip"))).build());
 
 		addRenderableWidget(Button.builder(Component.translatable("tuneswap.button.close"), b -> this.onClose())
 				.bounds(this.width - 58, y2, 50, 18).build());
@@ -302,10 +362,12 @@ public final class TuneSwapScreen extends Screen {
 
 	private void selectCategory(String id) {
 		selectedCategory = id;
+		view = View.LIBRARY; // clicking a category from the queue tab shows that category
 		scroll = 0;
 		clearSelection();
 		TuneSwapClient.CONFIG.ui.last_category = id;
 		TuneSwapClient.CONFIG.save();
+		refreshCategoryButtons();
 		rebuildRows();
 	}
 
@@ -564,6 +626,13 @@ public final class TuneSwapScreen extends Screen {
 
 		graphics.fill(0, 0, LEFT_WIDTH, this.height, 0x60000000);
 		graphics.fill(listX, listY, listX + listWidth, listY + listHeight, 0x50000000);
+		// Group separators in the sidebar: mode | categories | folder picker.
+		if (modeDividerY > 0) {
+			graphics.fill(8, modeDividerY, LEFT_WIDTH - 8, modeDividerY + 1, 0x40FFFFFF);
+		}
+		if (pickDividerY > 0) {
+			graphics.fill(8, pickDividerY, LEFT_WIDTH - 8, pickDividerY + 1, 0x40FFFFFF);
+		}
 
 		// The mode can change from a command or by leaving the world while this screen is open.
 		PlaybackMode currentMode = TuneSwapClient.CONTROLLER.mode();

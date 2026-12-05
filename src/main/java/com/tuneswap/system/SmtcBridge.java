@@ -224,23 +224,66 @@ public final class SmtcBridge {
 		return System.getProperty("os.name", "").toLowerCase().contains("win");
 	}
 
-	/** Copies a bundled script next to the config so the user can inspect / replace it. */
+	/**
+	 * Copies a bundled script next to the config so the user can inspect / replace it.
+	 * <p>
+	 * Scripts that carry a {@code tuneswap-sidecar-version: N} header are refreshed when the bundled
+	 * version is newer: the 26.3 artwork fix lives in the sidecar, and an old copy sitting in
+	 * {@code config/tuneswap/bin} would otherwise keep it disabled forever. Scripts without the
+	 * header are only written when missing, so a hand written {@code external} backend is safe.
+	 */
 	private static Path extractScript(String name) {
 		Path target = com.tuneswap.config.TuneSwapConfig.configDir().resolve("bin").resolve(name);
-		if (Files.isRegularFile(target)) {
-			return target;
-		}
 		try (InputStream in = SmtcBridge.class.getResourceAsStream("/assets/tuneswap/scripts/" + name)) {
 			if (in == null) {
 				TuneSwap.LOG.warn("Bundled sidecar script {} is missing", name);
 				return null;
 			}
+			byte[] bundled = in.readAllBytes();
+			if (Files.isRegularFile(target) && !isOutdated(target, bundled)) {
+				return target;
+			}
 			Files.createDirectories(target.getParent());
-			Files.copy(in, target);
+			Files.write(target, bundled);
+			TuneSwap.LOG.info("Sidecar script {} extracted to {}", name, target);
 			return target;
 		} catch (IOException e) {
 			TuneSwap.LOG.warn("Cannot extract sidecar script {}", name, e);
 			return null;
+		}
+	}
+
+	private static boolean isOutdated(Path file, byte[] bundled) {
+		int bundledVersion = sidecarVersion(bundled);
+		if (bundledVersion <= 0) {
+			return false; // no version marker: never clobber an existing script
+		}
+		try {
+			return sidecarVersion(Files.readAllBytes(file)) != bundledVersion;
+		} catch (IOException e) {
+			return true;
+		}
+	}
+
+	/** Reads the {@code tuneswap-sidecar-version: N} header, or 0 when the script has none. */
+	private static int sidecarVersion(byte[] content) {
+		String text = new String(content, 0, Math.min(content.length, 4096), StandardCharsets.UTF_8);
+		int marker = text.indexOf("tuneswap-sidecar-version:");
+		if (marker < 0) {
+			return 0;
+		}
+		int index = marker + "tuneswap-sidecar-version:".length();
+		while (index < text.length() && (text.charAt(index) == ' ' || text.charAt(index) == '\t')) {
+			index++;
+		}
+		int start = index;
+		while (index < text.length() && Character.isDigit(text.charAt(index))) {
+			index++;
+		}
+		try {
+			return Integer.parseInt(text.substring(start, index));
+		} catch (NumberFormatException e) {
+			return 0;
 		}
 	}
 }

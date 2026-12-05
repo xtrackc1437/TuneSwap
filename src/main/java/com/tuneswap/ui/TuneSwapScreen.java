@@ -4,6 +4,7 @@ import com.tuneswap.TuneSwap;
 import com.tuneswap.TuneSwapClient;
 import com.tuneswap.audio.NowPlaying;
 import com.tuneswap.audio.PlaybackController;
+import com.tuneswap.audio.PlaybackMode;
 import com.tuneswap.audio.TrackKey;
 import com.tuneswap.config.TuneSwapConfig;
 import com.tuneswap.library.JukeboxLibrary;
@@ -36,7 +37,7 @@ public final class TuneSwapScreen extends Screen {
 	}
 
 	private record Row(TrackKey key, String title, String artist, String album, String duration, boolean playable,
-			String note) {
+			String note, int index) {
 	}
 
 	/**
@@ -64,6 +65,9 @@ public final class TuneSwapScreen extends Screen {
 	/** Set when a click swapped the row list under the cursor (opening a playlist). */
 	private boolean swallowNextDoubleClick;
 	private String selectedPlaylist;
+	/** Mode cycler in the sidebar; its label is refreshed when the mode changes elsewhere. */
+	private Button modeButton;
+	private PlaybackMode shownMode;
 	/** Cheap fingerprint of the local scan, so the list refreshes when the worker finishes. */
 	private int localRowsSignature = -1;
 
@@ -155,13 +159,21 @@ public final class TuneSwapScreen extends Screen {
 			TuneSwapClient.LOCAL.pickAndLoad();
 		}).bounds(6, y, LEFT_WIDTH - 12, 18).build());
 		y += 21;
-		addRenderableWidget(Button.builder(Component.translatable("tuneswap.category.system"), b -> {
+		// Mode cycler: AUTO -> LOCKED -> SYSTEM -> AUTO. A plain toggle could not express the current
+		// state, which is why the old button only offered "SYSTEM or not".
+		modeButton = addRenderableWidget(Button.builder(modeLabel(), b -> {
 			PlaybackController controller = TuneSwapClient.CONTROLLER;
-			if (controller.mode() == com.tuneswap.audio.PlaybackMode.SYSTEM) {
-				controller.setMode(com.tuneswap.audio.PlaybackMode.AUTO);
-			} else {
-				controller.setMode(com.tuneswap.audio.PlaybackMode.SYSTEM);
+			PlaybackMode[] cycle = {PlaybackMode.AUTO, PlaybackMode.LOCKED, PlaybackMode.SYSTEM};
+			int next = 0;
+			for (int i = 0; i < cycle.length; i++) {
+				if (cycle[i] == controller.mode()) {
+					next = (i + 1) % cycle.length;
+					break;
+				}
 			}
+			controller.setMode(cycle[next]);
+			shownMode = controller.mode();
+			b.setMessage(modeLabel());
 			rebuildRows();
 		}).bounds(6, y, LEFT_WIDTH - 12, 18).build());
 	}
@@ -254,6 +266,12 @@ public final class TuneSwapScreen extends Screen {
 		PriorityMode mode = PriorityMode.byName(current, PriorityMode.IGNORE);
 		PriorityMode[] values = PriorityMode.values();
 		return values[(mode.ordinal() + 1) % values.length].name();
+	}
+
+	private Component modeLabel() {
+		PlaybackMode mode = TuneSwapClient.CONTROLLER.mode();
+		return Component.translatable("tuneswap.button.mode",
+				Component.translatable("tuneswap.mode." + mode.name().toLowerCase(Locale.ROOT)));
 	}
 
 	private Component repeatLabel() {
@@ -378,7 +396,44 @@ public final class TuneSwapScreen extends Screen {
 		return true;
 	}
 
-	/** Double click: exactly one track, replacing whatever was queued. */
+	/**
+	 * Double click: the visible list replaces the queue and playback starts at the clicked row.
+	 * <p>
+	 * In the queue view the list <b>is</b> the queue (possibly filtered by the search box), so it is
+	 * started in place instead of being rebuilt from the filtered subset - otherwise a search would
+	 * silently drop the other queued tracks.
+	 */
+	private void playVisibleFrom(int rowIndex) {
+		PlaybackController controller = TuneSwapClient.CONTROLLER;
+		Row row = rows.get(rowIndex);
+		if (row.key() == null || !row.playable()) {
+			return;
+		}
+		if (view == View.QUEUE) {
+			TuneSwap.LOG.info("GUI play: queue position {} ('{}')", row.index() + 1, row.title());
+			controller.playQueueIndex(row.index());
+			return;
+		}
+		List<TrackKey> keys = new ArrayList<>();
+		int start = -1;
+		for (int i = 0; i < rows.size(); i++) {
+			Row candidate = rows.get(i);
+			if (candidate.key() != null && candidate.playable()) {
+				if (i == rowIndex) {
+					start = keys.size();
+				}
+				keys.add(candidate.key());
+			}
+		}
+		if (start < 0) {
+			playRow(row);
+			return;
+		}
+		TuneSwap.LOG.info("GUI play: '{}' as #{} of {} visible tracks", row.title(), start + 1, keys.size());
+		controller.playListFrom(keys, start);
+	}
+
+	/** Double click fallback: exactly one track, replacing whatever was queued. */
 	private void playRow(Row row) {
 		if (row == null || row.key() == null || !row.playable()) {
 			return;
@@ -411,7 +466,7 @@ public final class TuneSwapScreen extends Screen {
 				}
 				rows.add(new Row(track.key(), track.displayTitle(), track.displayArtist(), track.displayAlbum(),
 						track.durationSec() == null ? "-" : TrackMeta.formatTime(track.durationSec()),
-						track.playable(), track.playable() ? null : "unsupported"));
+						track.playable(), track.playable() ? null : "unsupported", 0));
 			}
 			return;
 		}
@@ -425,7 +480,7 @@ public final class TuneSwapScreen extends Screen {
 				rows.add(new Row(disc.key(), meta.displayTitle(disc.songId().getPath()),
 						meta.artist() == null ? "-" : meta.artist(),
 						meta.album() == null ? "-" : meta.album(),
-						TrackMeta.formatTime(disc.lengthSeconds()), true, null));
+						TrackMeta.formatTime(disc.lengthSeconds()), true, null, 0));
 			}
 			return;
 		}
@@ -438,7 +493,7 @@ public final class TuneSwapScreen extends Screen {
 				continue;
 			}
 			rows.add(new Row(track.key(), title, meta.artist() == null ? "-" : meta.artist(),
-					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true, null));
+					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true, null, 0));
 		}
 	}
 
@@ -454,7 +509,7 @@ public final class TuneSwapScreen extends Screen {
 			String title = meta.displayTitle(controller.titleFallback(key));
 			rows.add(new Row(key, title, meta.artist() == null ? "-" : meta.artist(),
 					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true,
-					index == controller.queue().cursor() ? "playing" : null));
+					index == controller.queue().cursor() ? "playing" : null, index));
 			index++;
 		}
 	}
@@ -462,7 +517,8 @@ public final class TuneSwapScreen extends Screen {
 	private void buildPlaylistRows() {
 		if (selectedPlaylist == null) {
 			for (Playlist playlist : TuneSwapClient.PLAYLISTS.all()) {
-				rows.add(new Row(null, playlist.name(), "", "", String.valueOf(playlist.size()), true, "playlist:" + playlist.id()));
+				rows.add(new Row(null, playlist.name(), "", "", String.valueOf(playlist.size()), true,
+						"playlist:" + playlist.id(), 0));
 			}
 			return;
 		}
@@ -478,7 +534,7 @@ public final class TuneSwapScreen extends Screen {
 				continue;
 			}
 			rows.add(new Row(key, title, meta.artist() == null ? "-" : meta.artist(),
-					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true, null));
+					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true, null, 0));
 		}
 	}
 
@@ -508,6 +564,13 @@ public final class TuneSwapScreen extends Screen {
 
 		graphics.fill(0, 0, LEFT_WIDTH, this.height, 0x60000000);
 		graphics.fill(listX, listY, listX + listWidth, listY + listHeight, 0x50000000);
+
+		// The mode can change from a command or by leaving the world while this screen is open.
+		PlaybackMode currentMode = TuneSwapClient.CONTROLLER.mode();
+		if (modeButton != null && currentMode != shownMode) {
+			shownMode = currentMode;
+			modeButton.setMessage(modeLabel());
+		}
 
 		drawList(graphics, listX, listY, listWidth, listHeight, mouseX, mouseY);
 		drawHeader(graphics, listX, listWidth);
@@ -665,24 +728,24 @@ public final class TuneSwapScreen extends Screen {
 		}
 
 		if (button == MOUSE_RIGHT) {
-			// Right click = "put this into a playlist"; when the row is part of a multi-selection
-			// the whole selection goes, which is the only way to add several tracks at once.
+			// Right click opens the row menu (play / play next / add to playlist); when the row is
+			// part of a multi-selection the whole selection is what "add to playlist" will use.
 			if (row.key() == null || !row.playable()) {
 				return true;
 			}
 			if (!isSelected(index)) {
 				selectOnly(index);
 			}
-			openAddToPlaylist(selectedKeys());
+			openTrackMenu(row, index);
 			return true;
 		}
 
 		if (doubleClick) {
-			// Plays exactly the double-clicked row, even with several rows selected (requested:
-			// the double click must never enqueue the rest of the selection). The selection is
-			// left alone here - the first press of the pair already updated it.
+			// Double click plays the row and uses the whole visible list as the queue (requested:
+			// this is the only way to build a multi-track queue without the playlist screen).
+			// The selection is left alone - the first press of the pair already updated it.
 			if (row.playable() && row.key() != null) {
-				playRow(row);
+				playVisibleFrom(index);
 			} else if (row.note() != null && this.minecraft != null && this.minecraft.player != null) {
 				this.minecraft.player.sendOverlayMessage(Component.translatable("tuneswap.local.unsupported.hint"));
 			}
@@ -698,6 +761,28 @@ public final class TuneSwapScreen extends Screen {
 			selectOnly(index);
 		}
 		return true;
+	}
+
+	private void openTrackMenu(Row row, int index) {
+		if (this.minecraft == null) {
+			return;
+		}
+		List<TrackKey> keys = new ArrayList<>();
+		int start = -1;
+		for (int i = 0; i < rows.size(); i++) {
+			Row candidate = rows.get(i);
+			if (candidate.key() != null && candidate.playable()) {
+				if (i == index) {
+					start = keys.size();
+				}
+				keys.add(candidate.key());
+			}
+		}
+		PlaybackController controller = TuneSwapClient.CONTROLLER;
+		this.minecraft.gui.setScreen(new TrackMenuScreen(row.key(), row.title(),
+				view == View.QUEUE ? controller.queue().entries() : keys,
+				view == View.QUEUE ? row.index() : start,
+				selectedKeys(), this));
 	}
 
 	/** Opens the playlist picker for the given keys (already filtered to playable rows). */

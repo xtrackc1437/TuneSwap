@@ -6,10 +6,15 @@
 # Requires Windows 10 1809+ and a PowerShell that is allowed to Add-Type the .NET
 # runtime. When that is blocked (Constrained Language Mode / AppLocker) we emit a
 # single "error" line and exit - the mod then reports the feature as unavailable.
+#
+# tuneswap-sidecar-version: 2
 
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+# Sanity ceiling for the embedded thumbnail; the mod applies its own "max_art_kb" cap.
+$maxArtBytes = 4 * 1024 * 1024
 
 function Write-Line([hashtable]$payload) {
 	[Console]::Out.WriteLine(($payload | ConvertTo-Json -Compress -Depth 4))
@@ -53,25 +58,42 @@ $sequence = 0
 $lastArtHash = ''
 $lastArtBase64 = ''
 
+# Windows PowerShell 5.1 hands back a bare System.__ComObject for WinRT *interface* results
+# (IAsyncOperation<IRandomAccessStreamWithContentType>.Result) and refuses to cast it, so
+# $stream.Size / [DataReader]::new($stream) both fail - that is why the thumbnail was always
+# dropped. Going through reflection lets the CLR perform the QueryInterface itself, and this
+# overload gives a plain System.IO.Stream we can copy.
+$asStreamForRead = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object {
+		$_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1
+	})[0]
+
 function Get-ArtInfo($thumbnail) {
 	if ($null -eq $thumbnail) { return @{ hash = ''; base64 = '' } }
+	$net = $null
+	$ms = $null
 	try {
 		$stream = Await ($thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
-		$size = [int]$stream.Size
-		if ($size -le 0 -or $size -gt 262144) { return @{ hash = ''; base64 = '' } }
-		$reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
-		$null = Await ($reader.LoadAsync($size)) ([uint32])
-		$buffer = New-Object byte[] $size
-		$reader.ReadBytes($buffer)
-		$reader.Dispose()
-		$stream.Dispose()
+		$net = $asStreamForRead.Invoke($null, @($stream))
+		$ms = New-Object System.IO.MemoryStream
+		$buffer = New-Object byte[] 81920
+		while ($true) {
+			$read = $net.Read($buffer, 0, $buffer.Length)
+			if ($read -le 0) { break }
+			$ms.Write($buffer, 0, $read)
+			if ($ms.Length -gt $maxArtBytes) { return @{ hash = ''; base64 = '' } }
+		}
+		$bytes = $ms.ToArray()
+		if ($bytes.Length -le 0) { return @{ hash = ''; base64 = '' } }
 
 		$sha1 = [System.Security.Cryptography.SHA1]::Create()
-		$hashBytes = $sha1.ComputeHash($buffer)
-		$hash = -join ($hashBytes[0..5] | ForEach-Object { $_.ToString('x2') })
-		return @{ hash = $hash; base64 = [Convert]::ToBase64String($buffer) }
+		$hashBytes = $sha1.ComputeHash($bytes)
+		$hash = -join ($hashBytes[0..7] | ForEach-Object { $_.ToString('x2') })
+		return @{ hash = $hash; base64 = [Convert]::ToBase64String($bytes) }
 	} catch {
 		return @{ hash = ''; base64 = '' }
+	} finally {
+		if ($null -ne $ms) { $ms.Dispose() }
+		if ($null -ne $net) { $net.Dispose() }
 	}
 }
 

@@ -55,6 +55,10 @@ public final class PlaybackController {
 	private int consecutiveStalls;
 	/** Set by {@link #stop()}: the queue is parked, so the watchdog must not pull the next track. */
 	private boolean stopped;
+	/** When > 0, the current track is re-checked after a dimension change (see onLevelChanged). */
+	private long resumeAtMs;
+	/** One automatic restart per track before the watchdog gives up on it. */
+	private boolean restartAttempted;
 
 	/** One-entry caches for the per-frame reads from the HUD; reset whenever the track changes. */
 	private TrackKey cachedMetaKey;
@@ -198,6 +202,42 @@ public final class PlaybackController {
 		return mode == PlaybackMode.LOCKED;
 	}
 
+	/**
+	 * Inserts {@code key} right after the current track ("play next"). When nothing is playing the
+	 * track starts immediately, so the menu entry always has an audible effect.
+	 */
+	public boolean playNext(TrackKey key) {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
+		if (key == null) {
+			return false;
+		}
+		int insertion = queue.cursor() < 0 ? 0 : queue.cursor() + 1;
+		queue.addNext(key);
+		revision++;
+		if (current == null) {
+			TrackKey first = queue.select(insertion);
+			if (first == null) {
+				return false;
+			}
+			ensureLocked();
+			startTrack(first);
+		}
+		return true;
+	}
+
+	/** Starts the queue at {@code index} without touching its contents (queue view). */
+	public boolean playQueueIndex(int index) {
+		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
+		TrackKey key = queue.select(index);
+		if (key == null) {
+			return false;
+		}
+		ensureLocked();
+		startTrack(key);
+		revision++;
+		return current != null;
+	}
+
 	/** Loads a list of tracks into the queue and starts playing from the top. */
 	public boolean playQueueOf(List<TrackKey> keys, String originName) {
 		consecutiveStalls = 0; // an explicit play attempt clears the stall guard
@@ -231,6 +271,17 @@ public final class PlaybackController {
 		cachedMetaKey = null;
 		cachedFallbackKey = null;
 		revision++;
+	}
+
+	/**
+	 * Called when the client level object changes (dimension change, respawn, joining). The sound
+	 * engine drops streaming channels that belong to the old level, so the current track is checked
+	 * again shortly afterwards and restarted if it did not survive.
+	 */
+	public void onLevelChanged() {
+		if (mode == PlaybackMode.LOCKED && current != null) {
+			resumeAtMs = System.currentTimeMillis() + 1500L;
+		}
 	}
 
 	public void next() {
@@ -276,6 +327,8 @@ public final class PlaybackController {
 
 	private void startTrack(TrackKey key) {
 		stopped = false;
+		restartAttempted = false;
+		resumeAtMs = 0L;
 		Music music = registry.musicFor(key, TuneSwapClient.CONFIG.playback.min_delay_ticks,
 				TuneSwapClient.CONFIG.playback.max_delay_ticks, true);
 		if (music == null) {
@@ -341,7 +394,17 @@ public final class PlaybackController {
 		if (active) {
 			lastActiveAtMs = now;
 			consecutiveStalls = 0;
+			resumeAtMs = 0L;
 			return;
+		}
+		if (resumeAtMs > 0L && now >= resumeAtMs) {
+			resumeAtMs = 0L;
+			if (current != null) {
+				// The level swap killed the stream: restart the same track instead of skipping it.
+				TuneSwap.LOG.info("Resuming {} after a level change", current.asString());
+				startTrack(current);
+				return;
+			}
 		}
 		long silentFor = now - lastActiveAtMs;
 		if (silentFor < START_GRACE_MS) {
@@ -358,6 +421,14 @@ public final class PlaybackController {
 			return;
 		}
 		if (shouldStillBePlaying || neverStarted) {
+			if (!restartAttempted && current != null) {
+				// One retry per track: a transient stall (level change, engine hiccup) should not
+				// cost the listener the track.
+				TuneSwap.LOG.info("Restarting {} after it went silent", current.asString());
+				startTrack(current);
+				restartAttempted = true; // startTrack resets it, this retry must not reset the guard
+				return;
+			}
 			consecutiveStalls++;
 			TuneSwap.LOG.warn("Track {} went silent {} ms after start (expected {} ms): the sound engine "
 							+ "did not start it, advancing",

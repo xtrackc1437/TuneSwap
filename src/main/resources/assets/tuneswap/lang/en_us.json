@@ -90,5 +90,15 @@
 	"tuneswap.command.empty_category": "'%s' has no tracks yet",
 	"tuneswap.local.scan_done": "Scanned %s track(s)",
 	"tuneswap.header.selected": "(%s selected)",
-	"tuneswap.error.stalled": "The sound engine failed to start playback %s times in a row, so skipping stopped. Re-enter the world to recover."
+	"tuneswap.error.stalled": "The sound engine failed to start playback %s times in a row, so skipping stopped. Re-enter the world to recover.",
+	"tuneswap.button.mode": "Mode: %s",
+	"tuneswap.mode.auto": "Auto",
+	"tuneswap.mode.locked": "Locked",
+	"tuneswap.mode.system": "System",
+	"tuneswap.menu.title": "Track actions",
+	"tuneswap.menu.play": "Play (this list becomes the queue)",
+	"tuneswap.menu.play_next": "Play next",
+	"tuneswap.menu.add_playlist": "Add to playlist...",
+	"tuneswap.menu.queued_next": "Queued next: %s",
+	"tuneswap.menu.hint": "Will add %s track(s) to a playlist"
 }

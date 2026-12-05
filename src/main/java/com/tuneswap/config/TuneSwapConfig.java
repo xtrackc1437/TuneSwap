@@ -17,7 +17,7 @@ import java.nio.file.StandardCopyOption;
  * can round-trip them and the GUI can edit them directly.
  */
 public final class TuneSwapConfig {
-	public static final int SCHEMA_VERSION = 2;
+	public static final int SCHEMA_VERSION = 3;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().serializeNulls().create();
 
@@ -105,7 +105,7 @@ public final class TuneSwapConfig {
 		public int idle_exit_after_ms = 0;
 		public boolean keep_game_music_off_when_paused = true;
 		public boolean send_art = true;
-		public int max_art_kb = 256;
+		public int max_art_kb = 1024;
 	}
 
 	public static final class Local {
@@ -222,6 +222,12 @@ public final class TuneSwapConfig {
 		hud.scale = Math.max(0.75F, Math.min(1.5F, hud.scale));
 		hud.opacity = Math.max(0.1F, Math.min(1.0F, hud.opacity));
 		system.poll_ms = Math.max(250, Math.min(5000, system.poll_ms));
+		// 256 KB was too small for real thumbnails (Wallpaper Engine and most Electron players
+		// ship 300-800 KB JPEGs), which silently disabled SYSTEM artwork. Only the old default is
+		// migrated; a value the user picked on purpose is left alone.
+		if (schema_version < 3 && system.max_art_kb == 256) {
+			system.max_art_kb = 1024;
+		}
 		local.max_files = Math.max(1, local.max_files);
 		schema_version = SCHEMA_VERSION;
 	}

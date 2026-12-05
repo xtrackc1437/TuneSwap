@@ -19,6 +19,8 @@ public final class SystemMediaService {
 	private volatile String error;
 	private volatile boolean started;
 	private String lastKey = "";
+	private String cachedArtHash;
+	private byte[] cachedArt;
 
 	public boolean isAvailable() {
 		String os = System.getProperty("os.name", "").toLowerCase();
@@ -58,6 +60,8 @@ public final class SystemMediaService {
 		started = false;
 		session = null;
 		lastKey = "";
+		cachedArtHash = null;
+		cachedArt = null;
 		bridge.stop();
 	}
 
@@ -112,20 +116,31 @@ public final class SystemMediaService {
 		TuneSwap.LOG.warn("System media bridge: {}", message);
 	}
 
+	/**
+	 * Payloads only carry the base64 image when its hash changes (the sidecar dedupes to keep the
+	 * pipe small), so a session rebuilt from a later poll would otherwise lose its artwork and the
+	 * HUD would degrade to a text-only layout. One cached image is enough: only the current track's
+	 * art is ever displayed.
+	 */
 	private byte[] decodeArt(JsonObject message) {
 		if (!TuneSwapClient.CONFIG.system.send_art) {
 			return null;
 		}
+		String hash = optString(message, "artHash");
 		String encoded = optString(message, "art");
 		if (encoded == null) {
-			return null;
+			return hash != null && hash.equals(cachedArtHash) ? cachedArt : null;
 		}
 		try {
 			byte[] decoded = Base64.getDecoder().decode(encoded);
 			int maxBytes = Math.max(16, TuneSwapClient.CONFIG.system.max_art_kb) * 1024;
 			if (decoded.length > maxBytes) {
+				cachedArtHash = null;
+				cachedArt = null;
 				return null;
 			}
+			cachedArt = decoded;
+			cachedArtHash = hash != null ? hash : String.valueOf(decoded.length);
 			return decoded;
 		} catch (IllegalArgumentException e) {
 			return null;

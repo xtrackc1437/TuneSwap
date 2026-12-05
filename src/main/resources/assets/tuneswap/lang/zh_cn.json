@@ -90,5 +90,15 @@
 	"tuneswap.command.empty_category": "「%s」里还没有曲目",
 	"tuneswap.local.scan_done": "已扫描 %s 首",
 	"tuneswap.header.selected": "（已选 %s 首）",
-	"tuneswap.error.stalled": "声音引擎连续 %s 次未能启动播放，已停止切歌；退出存档后重进即可恢复。"
+	"tuneswap.error.stalled": "声音引擎连续 %s 次未能启动播放，已停止切歌；退出存档后重进即可恢复。",
+	"tuneswap.button.mode": "模式：%s",
+	"tuneswap.mode.auto": "自动",
+	"tuneswap.mode.locked": "点播",
+	"tuneswap.mode.system": "系统",
+	"tuneswap.menu.title": "曲目操作",
+	"tuneswap.menu.play": "播放（把当前列表作为队列）",
+	"tuneswap.menu.play_next": "设为下一首",
+	"tuneswap.menu.add_playlist": "加入歌单…",
+	"tuneswap.menu.queued_next": "已设为下一首：%s",
+	"tuneswap.menu.hint": "将加入歌单：%s 首"
 }

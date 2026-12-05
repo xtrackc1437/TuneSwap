@@ -56,10 +56,13 @@ public final class SourceCapability {
 		if (!title) {
 			return HudStyle.MINIMAL;
 		}
-		if (art && progress) {
+		// Artwork alone justifies the card: the CARD layout only draws the progress bar when the
+		// platform reports a duration, and most players simply do not (SMTC timeline stays at 0).
+		// Requiring both is why SYSTEM mode used to fall back to the text-only layout.
+		if (art) {
 			return HudStyle.CARD;
 		}
-		if (art || progress || artist) {
+		if (progress || artist || album) {
 			return HudStyle.BAR;
 		}
 		return HudStyle.MINIMAL;

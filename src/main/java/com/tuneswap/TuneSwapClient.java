@@ -89,13 +89,14 @@ public final class TuneSwapClient implements ClientModInitializer {
 		if (!inWorldNow) {
 			if (inWorld) {
 				inWorld = false;
-				// The BGM is a streaming sound instance owned by the sound engine: leaving the world
-				// does not unload it, so it kept playing over the main menu until stopped by hand.
-				CONTROLLER.stop();
+				// Leaving a world hands control back to vanilla: the BGM is a streaming sound
+				// instance owned by the sound engine, so it would otherwise keep playing over the
+				// main menu, and the next world would still be "locked" by us.
+				CONTROLLER.setMode(PlaybackMode.AUTO);
 				SYSTEM.stop();
 				PRIORITY.uninstall();
 				priorityInstalled = false;
-				TuneSwap.LOG.info("Left the world - playback stopped");
+				TuneSwap.LOG.info("Left the world - switched back to AUTO and stopped playback");
 			}
 			lastLevel = null;
 			return;
@@ -105,6 +106,9 @@ public final class TuneSwapClient implements ClientModInitializer {
 		if (minecraft.level != lastLevel) {
 			lastLevel = minecraft.level;
 			JUKEBOX.markDirty();
+			// A dimension change swaps the level and takes the streaming channel with it; the
+			// controller restarts the current track shortly after.
+			CONTROLLER.onLevelChanged();
 			TuneSwap.LOG.debug("Level changed, jukebox registry will be re-read");
 		}
 

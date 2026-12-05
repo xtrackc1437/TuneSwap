@@ -563,12 +563,14 @@ public final class TuneSwapScreen extends Screen {
 		PlaybackController controller = TuneSwapClient.CONTROLLER;
 		int index = 0;
 		for (TrackKey key : controller.queue().entries()) {
-			if (!matches(key.id(), "", key.asString())) {
+			TrackMeta meta = controller.metadataFor(key);
+			String title = meta.displayTitle(controller.titleFallback(key));
+			// Match the same fields the other tabs match; filtering on the internal key alone made
+			// a title search return nothing in the queue.
+			if (!matches(title, meta.artist(), key.asString())) {
 				index++;
 				continue;
 			}
-			TrackMeta meta = controller.metadataFor(key);
-			String title = meta.displayTitle(controller.titleFallback(key));
 			rows.add(new Row(key, title, meta.artist() == null ? "-" : meta.artist(),
 					meta.album() == null ? "-" : meta.album(), meta.displayDuration(), true,
 					index == controller.queue().cursor() ? "playing" : null, index));
@@ -579,6 +581,9 @@ public final class TuneSwapScreen extends Screen {
 	private void buildPlaylistRows() {
 		if (selectedPlaylist == null) {
 			for (Playlist playlist : TuneSwapClient.PLAYLISTS.all()) {
+				if (!matches(playlist.name(), "", playlist.id())) {
+					continue;
+				}
 				rows.add(new Row(null, playlist.name(), "", "", String.valueOf(playlist.size()), true,
 						"playlist:" + playlist.id(), 0));
 			}

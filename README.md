@@ -7,7 +7,7 @@ TuneSwap 是一个 Fabric 客户端模组，用来指定 Minecraft 播放哪一�
 播放仍然交给原版的 `MusicManager` 与声音引擎，因此音量滑块、淡入淡出、`music` 频率设置以及原版
 「正在播放」提示都保持原有行为；模组只决定"下一首放什么"。
 
-* Minecraft Java 版 **26.3**，Fabric Loader，**仅客户端**（服务端不需要安装）
+* Minecraft Java 版 **26.4**（向下同样兼容 **26.4.1** 热修复版），Fabric Loader，**仅客户端**（服务端不需要安装）
 * 不添加方块、物品、配方，也不附带任何音频或封面资源
 
 ## 功能
@@ -90,13 +90,13 @@ smtc-bridge.ps1 带版本号，升级模组后会在启动时自动替换旧副�
 
 | 组件 | 版本 |
 |---|---|
-| Gradle | 9.7.1 |
-| Fabric Loom | 1.18.4 |
-| Minecraft | 26.3 |
-| Fabric Loader / API | 0.20.1 / 0.167.0+26.3 |
+| Gradle | 9.8.2 |
+| Fabric Loom | 1.19.7 |
+| Minecraft | 26.4（26.4.1 通用） |
+| Fabric Loader / API | 0.20.1 / 0.169.4+26.4 |
 | JLayer | 1.0.1（嵌套 jar） |
 
-`./gradlew configureClientLaunch` 会准备好 `run/` 并预先下载 26.3 的资源文件（约 480 MB）。
+`./gradlew configureClientLaunch` 会准备好 `run/` 并预先下载 26.4 的资源文件（约 480 MB）。
 
 ## 支持的音频格式
 

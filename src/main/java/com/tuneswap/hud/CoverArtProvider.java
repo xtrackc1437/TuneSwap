@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.tuneswap.TuneSwap;
 import com.tuneswap.TuneSwapClient;
 import com.tuneswap.audio.NowPlaying;
@@ -12,7 +13,8 @@ import com.tuneswap.local.audio.AudioFormatKind;
 import com.tuneswap.local.audio.LocalAudio;
 import com.tuneswap.local.tags.CoverArt;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 
 import java.awt.image.BufferedImage;
@@ -205,21 +207,25 @@ public final class CoverArtProvider {
 		}
 	}
 
-	/** Runs on the render thread: {@link DynamicTexture} uploads to the GPU on construction. */
+	/**
+	 * Runs on the render thread: {@code TextureResources.from2dImage} uploads to the GPU immediately.
+	 * <p>
+	 * 26.4 replaced {@code DynamicTexture} with the provider model: an image-backed texture is a
+	 * {@link TextureResources} handle registered through {@link ExternalTextureProvider}, and the
+	 * sampler is chosen when the resources are built instead of being a mutable field.
+	 */
 	private Identifier upload(String key, NativeImage image) {
 		try {
-			// The inherited sampler is NEAREST minification, which turns a 64 px cover squeezed into
-			// the 28 px slot into stipple. blit reads getSampler() at draw time, so overriding the
-			// field here is enough - no pipeline change needed.
-			DynamicTexture dynamic = new DynamicTexture(() -> "tuneswap cover " + key, image) {
-				{
-					sampler = RenderSystem.getSamplerCache().getSampler(
-							AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
-							FilterMode.LINEAR, FilterMode.LINEAR, false);
-				}
-			};
+			// The default sampler is NEAREST minification, which turns a 64 px cover squeezed into
+			// the 28 px slot into stipple. blit reads sampler() from the handle at draw time, so
+			// passing a LINEAR/CLAMP sampler here is enough - no pipeline change needed.
+			GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
+					AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
+					FilterMode.LINEAR, FilterMode.LINEAR, false);
+			TextureResources resources = TextureResources.from2dImage(() -> "tuneswap cover " + key, image, sampler);
 			Identifier id = TuneSwap.id("cover/art_" + TEXTURE_IDS.incrementAndGet());
-			Minecraft.getInstance().getTextureManager().register(id, dynamic);
+			Minecraft.getInstance().getTextureManager()
+					.registerProvider(id, new ExternalTextureProvider(resources));
 			slotImage = null; // ownership moved to the texture; closing it now would be a use-after-free
 			state = State.READY;
 			remember(key, id);

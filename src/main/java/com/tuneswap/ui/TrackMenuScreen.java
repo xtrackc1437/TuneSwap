@@ -84,14 +84,14 @@ public final class TrackMenuScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		int x = (this.width - WIDTH) / 2;
 		graphics.fill(x - 10, 30, x + WIDTH + 10, this.height - 20, 0xB0000000);
 		graphics.text(this.font, Component.translatable("tuneswap.menu.title"), x, 12, 0xFFFFFFFF);
 		graphics.text(this.font, ellipsize(trackTitle, WIDTH), x, 26, 0xFFA0A0A0);
 		graphics.text(this.font, Component.translatable("tuneswap.menu.hint", selectedKeys.size()),
 				x, this.height - 34, 0xFF808080);
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+		super.extractRenderState(graphics);
 	}
 
 	@Override

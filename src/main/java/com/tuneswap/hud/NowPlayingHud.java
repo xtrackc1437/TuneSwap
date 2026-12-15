@@ -9,7 +9,6 @@ import com.tuneswap.config.TuneSwapConfig;
 import com.tuneswap.metadata.TrackMeta;
 import com.tuneswap.system.SourceCapability;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
@@ -95,7 +94,7 @@ public final class NowPlayingHud implements HudElement {
 	private String cachedHintText = "";
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker delta) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		TuneSwapConfig.Hud config = TuneSwapClient.CONFIG.hud;
 		long now = Util.getMillis();
 

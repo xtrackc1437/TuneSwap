@@ -8,7 +8,7 @@ Playback still goes through the vanilla `MusicManager` and sound engine, so the 
 fade in/out, the `music` frequency option and the vanilla now-playing toast keep working unchanged.
 The mod only chooses what comes next.
 
-* Minecraft Java Edition **26.3** / **Fabric** / **client only** (server needs nothing)
+* Minecraft Java Edition **26.4** (also runs on the **26.4.1** hotfix) / **Fabric** / **client only** (server needs nothing)
 * No blocks, items, recipes or sound assets are added
 
 ## Features
@@ -96,12 +96,12 @@ Huawei Cloud mirror and Fabric/Maven artifacts additionally try the BMCLAPI mirr
 
 | Piece | Version | Note |
 |---|---|---|
-| Gradle | 9.7.1 | mirror: `mirrors.huaweicloud.com/gradle` |
-| Loom | 1.18.4 | 1.19.x requires Gradle ≥ 9.8.0 |
-| Minecraft | 26.3 | client jar fetched by Loom |
-| Fabric Loader / API | 0.20.1 / 0.167.0+26.3 | |
+| Gradle | 9.8.2 | mirror: `mirrors.huaweicloud.com/gradle` |
+| Loom | 1.19.7 | needs Gradle ≥ 9.8.0; 1.19 also parses the `3.4.3-mojang` LWJGL version |
+| Minecraft | 26.4 | also runs on 26.4.1; client jar fetched by Loom |
+| Fabric Loader / API | 0.20.1 / 0.169.4+26.4 | |
 
-`./gradlew configureClientLaunch` prepares `run/` and downloads the 26.3 assets (~480 MB) so the
+`./gradlew configureClientLaunch` prepares `run/` and downloads the 26.4 assets (~480 MB) so the
 first launch does not have to.
 
 ## Supported audio formats

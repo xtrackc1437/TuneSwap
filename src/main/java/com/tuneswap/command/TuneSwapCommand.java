@@ -3,6 +3,7 @@ package com.tuneswap.command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.tuneswap.TuneSwap;
 import com.tuneswap.TuneSwapClient;
 import com.tuneswap.audio.PlaybackController;
@@ -20,7 +21,6 @@ import com.tuneswap.ui.TuneSwapScreen;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 
@@ -43,6 +43,27 @@ public final class TuneSwapCommand {
 		});
 	}
 
+	/**
+	 * Builds a Brigadier suggestion provider from a plain list of candidates.
+	 * <p>
+	 * 26.4 deleted {@code SharedSuggestionProvider.suggest(Iterable, builder)}; its replacement
+	 * ({@code SuggestLiteralString#suggestLiteral}) is typed to {@code CommandSourceStack} and only
+	 * accepts compile-time literals, while client commands run on {@code FabricClientCommandSource}.
+	 * The provider below keeps the old behaviour: prefix-filter on what has been typed so far and
+	 * complete the future.
+	 */
+	private static <S> SuggestionProvider<S> suggesting(List<String> values) {
+		return (context, builder) -> {
+			String remaining = builder.getRemainingLowerCase();
+			for (String value : values) {
+				if (remaining.isEmpty() || value.toLowerCase(Locale.ROOT).startsWith(remaining)) {
+					builder.suggest(value);
+				}
+			}
+			return builder.buildFuture();
+		};
+	}
+
 	private static LiteralArgumentBuilder<FabricClientCommandSource> build(String name) {
 		return ClientCommands.literal(name)
 				.executes(context -> {
@@ -52,7 +73,7 @@ public final class TuneSwapCommand {
 				})
 				.then(ClientCommands.literal("play")
 						.then(ClientCommands.argument("track", StringArgumentType.greedyString())
-								.suggests((context, builder) -> SharedSuggestionProvider.suggest(trackIds(), builder))
+								.suggests(suggesting(trackIds()))
 								.executes(context -> {
 									String query = StringArgumentType.getString(context, "track");
 									TrackKey key = resolve(query);
@@ -69,7 +90,7 @@ public final class TuneSwapCommand {
 								})))
 				.then(ClientCommands.literal("playall")
 						.then(ClientCommands.argument("category", StringArgumentType.word())
-								.suggests((context, builder) -> SharedSuggestionProvider.suggest(categoryIds(), builder))
+								.suggests(suggesting(categoryIds()))
 								.executes(context -> playAll(context.getSource(),
 										StringArgumentType.getString(context, "category"))))
 						.executes(context -> playAll(context.getSource(), "all")))
@@ -90,7 +111,7 @@ public final class TuneSwapCommand {
 				}))
 				.then(ClientCommands.literal("list")
 						.then(ClientCommands.argument("category", StringArgumentType.word())
-								.suggests((context, builder) -> SharedSuggestionProvider.suggest(categoryIds(), builder))
+								.suggests(suggesting(categoryIds()))
 								.executes(context -> {
 									String category = StringArgumentType.getString(context, "category");
 									listCategory(context.getSource(), category);
@@ -132,9 +153,9 @@ public final class TuneSwapCommand {
 						}))
 				.then(ClientCommands.literal("priority")
 						.then(ClientCommands.argument("target", StringArgumentType.word())
-								.suggests((context, builder) -> SharedSuggestionProvider.suggest(List.of("disc", "noteblock"), builder))
+								.suggests(suggesting(List.of("disc", "noteblock")))
 								.then(ClientCommands.argument("mode", StringArgumentType.word())
-										.suggests((context, builder) -> SharedSuggestionProvider.suggest(List.of("ignore", "pause", "duck", "stop"), builder))
+										.suggests(suggesting(List.of("ignore", "pause", "duck", "stop")))
 										.executes(context -> setPriority(context.getSource(),
 												StringArgumentType.getString(context, "target"),
 												StringArgumentType.getString(context, "mode"),
@@ -163,7 +184,7 @@ public final class TuneSwapCommand {
 										})))
 						.then(ClientCommands.literal("load")
 								.then(ClientCommands.argument("name", StringArgumentType.greedyString())
-										.suggests((context, builder) -> SharedSuggestionProvider.suggest(playlistNames(), builder))
+										.suggests(suggesting(playlistNames()))
 										.executes(context -> {
 											String playlistName = StringArgumentType.getString(context, "name");
 											var playlist = findPlaylist(playlistName);
@@ -178,7 +199,7 @@ public final class TuneSwapCommand {
 										})))
 						.then(ClientCommands.literal("export")
 								.then(ClientCommands.argument("name", StringArgumentType.greedyString())
-										.suggests((context, builder) -> SharedSuggestionProvider.suggest(playlistNames(), builder))
+										.suggests(suggesting(playlistNames()))
 										.executes(context -> {
 											var playlist = findPlaylist(StringArgumentType.getString(context, "name"));
 											if (playlist == null) {

@@ -19,7 +19,9 @@ public final class RecordWatcher implements SoundEventListener {
 	private final List<SoundInstance> active = new ArrayList<>();
 
 	@Override
-	public void onPlaySound(SoundInstance instance, WeighedSoundEvents event, float volume) {
+	public void onPlaySound(SoundInstance instance, WeighedSoundEvents event, float volume, boolean engineLoaded) {
+		// 26.4 appends the SoundEngine's "loaded" flag to the callback. It is a global state of the
+		// engine, not a per-sound flag, so every play still produces exactly one call here.
 		if (instance.getSource() != SoundSource.RECORDS) {
 			return;
 		}

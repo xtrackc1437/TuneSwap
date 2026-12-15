@@ -620,7 +620,7 @@ public final class TuneSwapScreen extends Screen {
 	// ------------------------------------------------------------------ rendering
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		// No extractBackground() here: Screen#extractRenderStateWithTooltipAndSubtitles already
 		// calls it in the previous stratum. Calling it again re-enters extractBlurredBackground and
 		// GuiRenderState throws "Can only blur once per frame".
@@ -646,10 +646,10 @@ public final class TuneSwapScreen extends Screen {
 			modeButton.setMessage(modeLabel());
 		}
 
-		drawList(graphics, listX, listY, listWidth, listHeight, mouseX, mouseY);
+		drawList(graphics, listX, listY, listWidth, listHeight, graphics.mouseX(), graphics.mouseY());
 		drawHeader(graphics, listX, listWidth);
 
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+		super.extractRenderState(graphics);
 	}
 
 	/**

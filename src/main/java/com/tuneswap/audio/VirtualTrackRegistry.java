@@ -4,6 +4,7 @@ import com.tuneswap.TuneSwap;
 import net.minecraft.client.resources.sounds.Sound;
 import net.minecraft.client.sounds.WeighedSoundEvents;
 import net.minecraft.core.Holder;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.Music;
 import net.minecraft.sounds.SoundEvent;
@@ -69,7 +70,9 @@ public final class VirtualTrackRegistry {
 
 		Identifier eventId = eventIdFor(key, soundLocation);
 		events.computeIfAbsent(eventId, id -> {
-			WeighedSoundEvents event = new WeighedSoundEvents(id, SUBTITLE_KEY);
+			// 26.4: WeighedSoundEvents takes the subtitle Component directly; the old
+			// (Identifier, String translationKey) constructor is gone.
+			WeighedSoundEvents event = new WeighedSoundEvents(Component.translatable(SUBTITLE_KEY));
 			event.addSound(new Sound(
 					soundLocation,
 					ConstantFloat.of(1.0F),

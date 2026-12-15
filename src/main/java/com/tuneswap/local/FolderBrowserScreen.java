@@ -156,7 +156,7 @@ public final class FolderBrowserScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		// Backdrop first, then text, then the widgets via super - otherwise the fill covers them.
 		graphics.fill(0, 0, this.width, this.height, 0x80000000);
 		graphics.text(this.font, ellipsize(directory.toString(), this.width - 20), 10, 8, 0xFFFFFFFF);
@@ -165,7 +165,7 @@ public final class FolderBrowserScreen extends Screen {
 		if (entries.isEmpty()) {
 			graphics.text(this.font, Component.translatable("tuneswap.folder.empty"), 12, 38, 0xFF909090);
 		}
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+		super.extractRenderState(graphics);
 	}
 
 	/**

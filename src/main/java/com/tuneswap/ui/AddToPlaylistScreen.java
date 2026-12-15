@@ -92,7 +92,7 @@ public final class AddToPlaylistScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		int width = 220;
 		int x = (this.width - width) / 2;
 		graphics.fill(x - 8, 26, x + width + 8, this.height - 12, 0xB0000000);
@@ -101,7 +101,7 @@ public final class AddToPlaylistScreen extends Screen {
 				x, 17, 0xFFA0A0A0);
 		graphics.text(this.font, Component.translatable("tuneswap.add_to_playlist.hint"),
 				x, this.height - 24, 0xFF808080);
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+		super.extractRenderState(graphics);
 	}
 
 	@Override

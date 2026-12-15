@@ -80,9 +80,14 @@ smtc-bridge.ps1 带版本号，升级模组后会在启动时自动替换旧副�
 ## 构建
 
 ```bash
-./gradlew build        # 产物在 build/libs/tuneswap-<version>.jar
+./gradlew build        # 产物在 build/libs/tuneswap-<模组版本>-mc<游戏版本>.jar（如 tuneswap-0.1.0-mc26.4.jar）
 ./gradlew runClient    # 启动带此模组的开发客户端
 ```
+
+每次 `git push` 都会触发 `.github/workflows/build.yml`：构建成功后上传模组 jar 作为 artifact，名称与
+jar 文件名一致（`tuneswap-<commit hash>-mc26.4`）。workflow 用 commit 短 hash 通过 `-Pversion` 覆盖
+`gradle.properties` 里的模组版本，`fabric.mod.json` 中的版本号也随之是该 hash；workflow 里的 action
+也全部固定到 commit hash。
 
 构建固定在 JDK 25（`gradle.properties` 中的 `org.gradle.java.home`，因为 PATH 上的 `java`
 是 JDK 8，Gradle 9 无法在其上运行）。Gradle 从华为云镜像获取，Fabric 与 Maven 依赖额外优先

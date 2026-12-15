@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      # Every version number in the build is the commit hash: -Pversion overrides the
+      # 0.1.0 from gradle.properties, so the jar becomes tuneswap-<hash>-mc<game>.jar and
+      # fabric.mod.json carries the same hash. The game version is read from gradle.properties
+      # so it only lives in one place.
+      - name: Resolve versions
+        run: |
+          VERSION="$(git rev-parse --short HEAD)"
+          MC_VERSION="$(sed -n 's/^minecraft_version=//p' gradle.properties | tr -d '\r')"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "MC_VERSION=$MC_VERSION" >> "$GITHUB_ENV"
+          echo "TuneSwap $VERSION for Minecraft $MC_VERSION"
+
+      - name: Build
+        # gradle.properties pins org.gradle.java.home to a Windows path for local builds;
+        # override it with the JDK installed by setup-java.
+        run: ./gradlew build --console=plain -Pversion="$VERSION" -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Upload mod jar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tuneswap-${{ env.VERSION }}-mc${{ env.MC_VERSION }}
+          path: build/libs/tuneswap-${{ env.VERSION }}-mc${{ env.MC_VERSION }}.jar
+          if-no-files-found: error

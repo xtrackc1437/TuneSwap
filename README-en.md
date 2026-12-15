@@ -85,9 +85,14 @@ newer; scripts without a header are never overwritten.
 ## Building
 
 ```bash
-./gradlew build        # jar in build/libs/tuneswap-<version>.jar
+./gradlew build        # jar in build/libs/tuneswap-<mod version>-mc<game version>.jar (e.g. tuneswap-0.1.0-mc26.4.jar)
 ./gradlew runClient    # launch a dev client with the mod loaded
 ```
+
+Every `git push` runs `.github/workflows/build.yml`: on success the mod jar is uploaded as an artifact
+named after the jar (`tuneswap-<commit hash>-mc26.4`). The workflow overrides the mod version with the
+short commit hash via `-Pversion`, so the version in `fabric.mod.json` is that hash too; the actions
+used by the workflow are pinned to commit hashes as well.
 
 The build is pinned to JDK 25 through `org.gradle.java.home` in `gradle.properties` (the `java` on
 `PATH` on this machine is a JDK 8 JRE, which Gradle 9 cannot run on). Gradle is fetched from the

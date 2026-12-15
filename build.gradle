@@ -5,8 +5,16 @@ plugins {
 version = project.version
 group = project.group
 
+// Artifact file name: tuneswap-<mod version>-mc<minecraft version>.jar (sources jar keeps the
+// -sources classifier). The CI workflow overrides the project version with the commit hash
+// (-Pversion=<hash>), so the same rule yields tuneswap-<hash>-mc26.4.jar there.
 base {
-	archivesName = 'tuneswap'
+	archivesName = "tuneswap-${version}-mc${minecraft_version}"
+}
+
+tasks.withType(org.gradle.api.tasks.bundling.AbstractArchiveTask).configureEach {
+	// archivesName already ends with the mod version; without this Gradle appends "-<version>" again
+	archiveVersion = ''
 }
 
 repositories {
